@@ -1,0 +1,75 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Numeric, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class Booking(Base):
+    __tablename__ = "bookings"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    booking_code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
+    customer_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    venue_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    court_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    slot_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    hold_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    end_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    hold_expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+    qr_token: Mapped["BookingQRToken | None"] = relationship(back_populates="booking", uselist=False)
+    email_logs: Mapped[list["EmailLog"]] = relationship(back_populates="booking")
+    checkin_logs: Mapped[list["CheckinLog"]] = relationship(back_populates="booking")
+
+
+class BookingQRToken(Base):
+    __tablename__ = "booking_qr_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), unique=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    booking: Mapped[Booking] = relationship(back_populates="qr_token")
+
+
+class CheckinLog(Base):
+    __tablename__ = "checkin_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    booking_id: Mapped[int | None] = mapped_column(ForeignKey("bookings.id"))
+    owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    result: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(100))
+    checked_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+    booking: Mapped[Booking | None] = relationship(back_populates="checkin_logs")
+
+
+class EmailLog(Base):
+    __tablename__ = "email_logs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=False)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    email_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    error_message: Mapped[str | None] = mapped_column(String(255))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+    booking: Mapped[Booking] = relationship(back_populates="email_logs")
