@@ -65,17 +65,65 @@
   async function checkins() {
     const body = document.querySelector("#checkins-body");
     const message = document.querySelector("#page-message");
-    try {
-      const rows = await api.request("booking", "/api/v1/admin/bookings?offset=0&limit=100");
-      const checked = rows.filter((row) => row.status === "CHECKED_IN");
-      body.innerHTML = checked.length ? checked.map((row) => `<tr><td class="fw-semibold">${api.escape(row.booking_code)}</td><td>${api.escape(row.customer_id)}</td><td>${api.escape(row.court_name || `Court #${row.court_id}`)}</td><td>${api.escape(api.dateTime(row.start_time))}</td><td>${api.statusBadge(row.status)}</td><td>Thời điểm check-in không có trong BookingRead</td></tr>`).join("") : `<tr><td colspan="6"><div class="tv3-empty">Không có booking CHECKED_IN trong 100 booking mới nhất đã tải.</div></td></tr>`;
-      document.querySelector("#checkins-limit").hidden = false;
-      document.querySelector("#checkins-panel").hidden = false;
-    } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+    const resultFilter = document.querySelector("#checkin-result-filter");
+    const fromFilter = document.querySelector("#checkin-from");
+    const toFilter = document.querySelector("#checkin-to");
+    const previous = document.querySelector("#checkins-previous");
+    const next = document.querySelector("#checkins-next");
+    const pageLabel = document.querySelector("#checkins-page");
+    let offset = 0;
+    const limit = 50;
+    async function load() {
+      const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+      if (resultFilter.value) query.set("result", resultFilter.value);
+      if (fromFilter.value) query.set("date_from", new Date(fromFilter.value).toISOString());
+      if (toFilter.value) query.set("date_to", new Date(toFilter.value).toISOString());
+      body.innerHTML = `<tr><td colspan="6"><div class="tv3-empty">Loading audit records…</div></td></tr>`;
+      try {
+        const rows = await api.request("booking", `/api/v1/admin/check-ins?${query}`);
+        body.innerHTML = rows.length ? rows.map((row) => `<tr><td class="tv3-mono">${api.escape(row.id)}</td><td>${row.booking_id == null ? "—" : `#${api.escape(row.booking_id)}`}</td><td>${row.venue_id == null ? "—" : `#${api.escape(row.venue_id)}`}</td><td>${api.statusBadge(row.result)}</td><td>${api.escape(row.reason || "—")}</td><td>${api.escape(api.dateTime(row.checked_at))}</td></tr>`).join("") : `<tr><td colspan="6"><div class="tv3-empty">No check-in audit records match these filters.</div></td></tr>`;
+        previous.disabled = offset === 0;
+        next.disabled = rows.length < limit;
+        pageLabel.textContent = `Rows ${offset + (rows.length ? 1 : 0)}–${offset + rows.length}`;
+        document.querySelector("#checkins-panel").hidden = false;
+        document.querySelector("#checkins-limit").hidden = true;
+      } catch (error) { body.innerHTML = ""; api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+    }
+    resultFilter.addEventListener("change", () => { offset = 0; load(); });
+    fromFilter.addEventListener("change", () => { offset = 0; load(); });
+    toFilter.addEventListener("change", () => { offset = 0; load(); });
+    previous.addEventListener("click", () => { offset = Math.max(0, offset - limit); load(); });
+    next.addEventListener("click", () => { offset += limit; load(); });
+    await load();
+  }
+
+  async function revenue() {
+    const form = document.querySelector("#revenue-filter");
+    const output = document.querySelector("#revenue-result");
+    const message = document.querySelector("#revenue-message");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const venueId = Number(document.querySelector("#revenue-venue-id").value);
+      const query = new URLSearchParams({ venue_id: String(venueId) });
+      const from = document.querySelector("#revenue-from").value;
+      const to = document.querySelector("#revenue-to").value;
+      if (from) query.set("date_from", from);
+      if (to) query.set("date_to", to);
+      output.hidden = true;
+      try {
+        const result = await api.request("booking", `/api/v1/owner/revenue?${query}`);
+        api.text(document.querySelector("#revenue-count"), result.successful_booking_count);
+        api.text(document.querySelector("#revenue-amount"), api.money(result.total_revenue));
+        output.hidden = false;
+        message.hidden = true;
+      } catch (error) {
+        api.showMessage(message, error.status === 503 ? "BLOCKED: contract xác minh Owner–Venue của TV2 chưa được cấu hình; API đang fail-closed." : api.apiError(error), error.status === 503 ? "warning" : "danger");
+      }
+    });
   }
 
   if (page === "admin-bookings") bookings("admin");
-  if (page === "owner-bookings") bookings("owner");
+  if (page === "owner-bookings") { bookings("owner"); revenue(); }
   if (page === "admin-detail" || page === "owner-detail") detail();
   if (page === "admin-checkins") checkins();
 })();

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     vnpay_payment_url: str = Field(default="https://sandbox.vnpayment.vn/paymentv2/vpcpay.html", validation_alias="VNPAY_PAYMENT_URL")
     vnpay_return_url: str = Field(default="", validation_alias="VNPAY_RETURN_URL")
     vnpay_ipn_url: str = Field(default="", validation_alias="VNPAY_IPN_URL")
+    vnpay_frontend_return_url: str = Field(default="", validation_alias="VNPAY_FRONTEND_RETURN_URL")
     # Resolve the service-local .env from this file, not the process working directory.
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",

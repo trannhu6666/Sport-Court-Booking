@@ -28,6 +28,18 @@ class PaymentRead(BaseModel):
     paid_at: datetime | None = None
 
 
+class PaymentAttemptSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attempt_no: int
+    result: str
+    attempted_at: datetime
+
+
+class PaymentByBookingRead(PaymentRead):
+    attempts: list[PaymentAttemptSummary]
+
+
 class PaymentResult(BaseModel):
     payment: PaymentRead
     attempt_no: int | None = None

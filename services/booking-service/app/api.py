@@ -1,10 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import secrets
 from secrets import token_hex
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.integrations import CourtGateway, VenueOwnershipGateway
 from app.models import Booking, BookingQRToken, CheckinLog, EmailLog
 from app.notifications import send_confirmation_email
-from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinRequest, CheckinResult, PaymentContext, PaymentResult
+from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerRevenueRead, PaymentContext, PaymentResult
 from app.security import Principal, current_principal, require_internal
 
 router = APIRouter()
@@ -273,11 +273,60 @@ def owner_bookings(principal: Principal = Depends(current_principal), db: Sessio
     return []
 
 
+@router.get("/api/v1/owner/revenue", response_model=OwnerRevenueRead, tags=["bookings"])
+def owner_revenue(venue_id: int = Query(gt=0), date_from: date | None = None, date_to: date | None = None,
+                  principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "date_to must not be earlier than date_from")
+    # The production ownership adapter fails closed until TV2 supplies its contract.
+    if not ownership_gateway.owns(principal.user_id, venue_id):
+        raise HTTPException(403, "Owner does not manage this venue")
+    query = select(func.count(Booking.id), func.coalesce(func.sum(Booking.total_amount), 0)).where(
+        Booking.venue_id == venue_id,
+        Booking.status.in_(("CONFIRMED", "CHECKED_IN", "COMPLETED")),
+        Booking.paid_at.is_not(None),
+        Booking.cancelled_at.is_(None),
+    )
+    if date_from:
+        query = query.where(Booking.paid_at >= datetime.combine(date_from, time.min))
+    if date_to:
+        query = query.where(Booking.paid_at <= datetime.combine(date_to, time.max))
+    count, total = db.execute(query).one()
+    return OwnerRevenueRead(venue_id=venue_id,
+                            date_from=datetime.combine(date_from, time.min) if date_from else None,
+                            date_to=datetime.combine(date_to, time.max) if date_to else None,
+                            successful_booking_count=count, total_revenue=total)
+
+
 @router.get("/api/v1/admin/bookings", response_model=list[BookingRead], tags=["bookings"])
 def admin_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
     if principal.role != "ADMIN":
         raise HTTPException(403, "Admins only")
     return list(db.scalars(select(Booking).order_by(Booking.created_at.desc()).offset(offset).limit(limit)))
+
+
+@router.get("/api/v1/admin/check-ins", response_model=list[CheckinAuditRead], tags=["check-in"])
+def admin_checkin_audit(principal: Principal = Depends(current_principal), db: Session = Depends(get_db),
+                        offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+                        result: str | None = Query(None, pattern="^(SUCCESS|FAILED)$"),
+                        date_from: datetime | None = None, date_to: datetime | None = None):
+    if principal.role != "ADMIN":
+        raise HTTPException(403, "Admins only")
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "date_to must not be earlier than date_from")
+    query = select(CheckinLog, Booking.venue_id).outerjoin(Booking, Booking.id == CheckinLog.booking_id)
+    if result:
+        query = query.where(CheckinLog.result == result)
+    if date_from:
+        query = query.where(CheckinLog.checked_at >= date_from)
+    if date_to:
+        query = query.where(CheckinLog.checked_at <= date_to)
+    rows = db.execute(query.order_by(CheckinLog.checked_at.desc(), CheckinLog.id.desc()).offset(offset).limit(limit)).all()
+    return [CheckinAuditRead(id=log.id, booking_id=log.booking_id, venue_id=venue_id,
+                             result=log.result, reason=log.reason, checked_at=log.checked_at)
+            for log, venue_id in rows]
 
 
 @router.get("/internal/bookings/{booking_id}/payment-context", response_model=PaymentContext, dependencies=[Depends(require_internal)], tags=["internal"])

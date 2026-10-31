@@ -83,8 +83,9 @@
       link.textContent = "Xem check-in đã xác nhận";
       cancel.before(link);
     }
-    const paymentId = params.get("payment_id");
-    if (paymentId) api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}`).then((payment) => api.text(document.querySelector("#payment-status"), payment.status)).catch(() => api.text(document.querySelector("#payment-status"), "Chưa lấy được trạng thái Payment"));
+    api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(booking.id)}`).then((payment) => {
+      api.text(document.querySelector("#payment-status"), `${payment.status} · ${payment.method} · ${api.money(payment.amount)}`);
+    }).catch((error) => api.text(document.querySelector("#payment-status"), error.status === 404 ? "Chưa tạo payment" : "Chưa lấy được trạng thái Payment"));
     if (booking.status === "CHECKED_IN") document.querySelector("#checked-in-note").hidden = false;
   }
 
@@ -128,6 +129,7 @@
     }
     let bookingId = params.get("booking_id");
     let paymentId = params.get("payment_id");
+    const returnedFromVnpay = params.get("vnpay_return") === "1" || params.has("vnp_ResponseCode") || params.has("vnp_TransactionStatus");
     let payment = null;
     let initiationKey = null;
     let mockAttemptKey = null;
@@ -147,6 +149,11 @@
       ["vnp_ResponseCode", "vnp_TransactionStatus", "vnp_TxnRef", "vnp_TransactionNo", "vnp_SecureHash", "vnp_SecureHashType", "vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_OrderInfo", "vnp_CardType", "vnp_TmnCode"].forEach((key) => cleanParams.delete(key));
       window.history.replaceState(null, "", `${location.pathname}${cleanParams.size ? `?${cleanParams}` : ""}`);
       api.showMessage(message, "Đã quay lại từ VNPay. Đang kiểm tra trạng thái từ Payment Service; kết quả trên URL không xác nhận thành công.", "info");
+    }
+    if (params.get("vnpay_return") === "1") {
+      params.delete("vnpay_return");
+      window.history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}`);
+      api.showMessage(message, "Đã quay lại từ VNPay. Đang kiểm tra trạng thái Payment và Booking từ service.", "info");
     }
 
     async function loadBooking() {
@@ -192,7 +199,10 @@
     });
 
     async function loadPayment() {
-      payment = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}`);
+      payment = paymentId
+        ? await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}`)
+        : await api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(bookingId)}`);
+      paymentId = String(payment.id);
       if (!bookingId) {
         bookingId = String(payment.booking_id);
         await loadBooking();
@@ -205,13 +215,22 @@
       simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS";
       payButton.hidden = true;
       if (payment.status === "SUCCESS") {
-        api.showMessage(message, "Payment Service xác nhận SUCCESS. Booking có thể đang chờ Court xác nhận; hãy kiểm tra lại trạng thái booking.", "success");
-        try { await loadBooking(); } catch (_) { /* Keep the durable payment status visible if Booking is unavailable. */ }
+        try {
+          const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
+          if (["CONFIRMED", "CHECKED_IN"].includes(booking.status)) api.showMessage(message, "Thanh toán SUCCESS và booking đã được xác nhận.", "success");
+          else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Thanh toán SUCCESS; booking đang chờ Court xác nhận.", "warning");
+          else api.showMessage(message, `Payment SUCCESS; booking status: ${booking.status}.`, "info");
+          await loadBooking();
+        } catch (_) { api.showMessage(message, "Payment SUCCESS đã được ghi nhận; chưa xác định được booking status.", "warning"); }
+      } else if (payment.status === "FAILED") {
+        api.showMessage(message, "Payment thất bại. Trạng thái booking được đọc riêng từ Booking Service.", "danger");
+      } else if (returnedFromVnpay) {
+        api.showMessage(message, "Payment đang được xử lý; đang kiểm tra trạng thái bảo đảm từ Payment Service.", "info");
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
-        retryVnpay.hidden = payment.method !== "VNPAY" || !["PENDING", "FAILED"].includes(payment.status);
-        retryVnpay.textContent = payment.status === "FAILED" ? "Tạo lần VNPay Sandbox mới" : "Tạo / mở VNPay Sandbox URL";
+        retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED";
+        retryVnpay.textContent = "Tạo lần VNPay Sandbox mới";
       }
     }
 
@@ -228,6 +247,22 @@
 
     if (paymentId) {
       try { await loadPayment(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
+    } else if (bookingId) {
+      for (let attempt = 0; attempt < (returnedFromVnpay ? 5 : 1); attempt += 1) {
+        try {
+          await loadPayment();
+          if (!returnedFromVnpay || payment.status !== "PENDING" || attempt === 4) break;
+        }
+        catch (error) {
+          if (error.status !== 404 || attempt === (returnedFromVnpay ? 4 : 0)) {
+            if (error.status !== 404 || returnedFromVnpay) api.showMessage(message, error.status === 404 ? "Chưa xác định được trạng thái thanh toán. Vui lòng tải lại sau." : api.apiError(error), "warning");
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     }
 
     payButton.addEventListener("click", async () => {

@@ -20,6 +20,7 @@ def sandbox_settings():
         vnpay_payment_url="https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
         vnpay_return_url="https://merchant.test/api/v1/payments/vnpay/return",
         vnpay_ipn_url="https://merchant.test/api/v1/payments/vnpay/ipn",
+        vnpay_frontend_return_url="http://localhost:5500/customer/booking-payment.html",
         booking_service_url="http://booking.test",
         internal_service_token="internal-test-token",
     )
@@ -180,6 +181,7 @@ def test_failed_ipn_can_retry_with_new_attempt(client, monkeypatch):
 def test_return_url_is_display_only(client, monkeypatch):
     import app.api
     settings = sandbox_settings()
+    settings.vnpay_frontend_return_url = ""
     monkeypatch.setattr(app.api, "get_settings", lambda: settings)
     api, _, factory, _ = client
     payment = create_vnpay_payment(client)
@@ -189,6 +191,22 @@ def test_return_url_is_display_only(client, monkeypatch):
     with factory() as db:
         assert db.get(Payment, payment["id"]).status == "PENDING"
         assert db.get(PaymentAttempt, 1).result == "PENDING"
+
+
+def test_verified_return_redirects_to_frontend_without_trusting_gateway_result(client, monkeypatch):
+    import app.api
+    settings = sandbox_settings()
+    monkeypatch.setattr(app.api, "get_settings", lambda: settings)
+    api, _, factory, _ = client
+    payment = create_vnpay_payment(client)
+    attempt = create_attempt(client, payment["id"]).json()
+    result = callback_query(settings, attempt["txn_ref"], vnp_ResponseCode="24", vnp_TransactionStatus="02")
+    response = api.get("/api/v1/payments/vnpay/return", params=result, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"http://localhost:5500/customer/booking-payment.html?booking_id={payment['booking_id']}&vnpay_return=1"
+    with factory() as db:
+        assert db.get(Payment, payment["id"]).status == "PENDING"
+        assert db.get(PaymentAttempt, attempt["attempt_no"]).result == "PENDING"
 
 
 def test_success_is_not_accepted_when_transaction_status_is_not_00(client, monkeypatch):

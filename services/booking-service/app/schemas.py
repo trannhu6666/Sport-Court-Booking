@@ -62,3 +62,23 @@ class CheckinResult(BaseModel):
     booking_id: int
     status: str
     checked_in_at: datetime
+
+
+class CheckinAuditRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    booking_id: int | None
+    venue_id: int | None
+    result: str
+    reason: str | None
+    checked_at: datetime
+
+
+class OwnerRevenueRead(BaseModel):
+    venue_id: int
+    date_from: datetime | None
+    date_to: datetime | None
+    currency: str = "VND"
+    successful_booking_count: int
+    total_revenue: Decimal

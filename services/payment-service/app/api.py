@@ -3,19 +3,20 @@ from decimal import Decimal
 from secrets import token_hex
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Payment, PaymentAttempt, PaymentNotification
-from app.schemas import PaymentCreate, PaymentRead, PaymentResult, PaymentSimulate, VnpayUrlResult
+from app.schemas import PaymentByBookingRead, PaymentCreate, PaymentRead, PaymentResult, PaymentSimulate, VnpayUrlResult
 from app.security import Principal, current_principal, require_internal
 import httpx
 from app.config import get_settings
 from app.integrations import BookingGateway
 from app.vnpay import VNPAY_TZ, amount_to_vnp, build_payment_url, credentials_ready, verify_signature
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 
 router = APIRouter()
 booking_gateway = BookingGateway()
@@ -249,6 +250,12 @@ def vnpay_return(request: Request, db: Session = Depends(get_db)):
     except ValueError:
         raise HTTPException(400, "Invalid VNPay return amount") from None
     # Browser return is display-only. Its query values never update payment state.
+    if settings.vnpay_frontend_return_url:
+        target = urlsplit(settings.vnpay_frontend_return_url)
+        query = dict(parse_qsl(target.query, keep_blank_values=True))
+        query.update({"booking_id": str(payment.booking_id), "vnpay_return": "1"})
+        frontend_url = urlunsplit((target.scheme, target.netloc, target.path, urlencode(query), ""))
+        return RedirectResponse(frontend_url, status_code=303)
     return {"payment_id": payment.id, "payment_status": payment.status, "gateway_response_code": params.get("vnp_ResponseCode")}
 
 
@@ -320,6 +327,18 @@ def get_payment(payment_id: int, principal: Principal = Depends(current_principa
         raise HTTPException(404, "Payment not found")
     if principal.role != "ADMIN" and not (principal.role == "CUSTOMER" and payment.customer_id == principal.user_id):
         raise HTTPException(403, "Not allowed to access this payment")
+    return payment
+
+
+@router.get("/api/v1/payments/by-booking/{booking_id}", response_model=PaymentByBookingRead, tags=["payments"])
+def get_payment_by_booking(booking_id: int, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if principal.role != "CUSTOMER":
+        raise HTTPException(403, "Customers only")
+    payment = db.scalar(select(Payment).where(Payment.booking_id == booking_id))
+    if not payment:
+        raise HTTPException(404, "Payment not found")
+    if payment.customer_id != principal.user_id:
+        raise HTTPException(404, "Payment not found")
     return payment
 
 
