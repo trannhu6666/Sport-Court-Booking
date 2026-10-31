@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-ui-preview="true">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#17251f">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Management UI Preview | Courtbook</title>
+    <script>window.MANAGEMENT_PREVIEW_ROLE = "OWNER";</script>
+    <script src="assets/js/theme.js"></script>
+    <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+    <link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="assets/css/management.css" rel="stylesheet">
+    <link href="assets/css/preview.css" rel="stylesheet">
+    <script>
+      // Defense in depth: this isolated preview is read-only and must never call an API.
+      window.__managementPreviewNetworkAttempts = 0;
+      window.fetch = function () { window.__managementPreviewNetworkAttempts += 1; return Promise.reject(new Error("Network is disabled in UI Preview.")); };
+      window.XMLHttpRequest = function () { throw new Error("Network is disabled in UI Preview."); };
+      if (navigator.sendBeacon) navigator.sendBeacon = function () { window.__managementPreviewNetworkAttempts += 1; return false; };
+      window.WebSocket = function () { throw new Error("Network is disabled in UI Preview."); };
+    </script>
+  </head>
+  <body>
+    <aside class="ui-preview-banner" aria-label="Sample preview controls">
+      <span class="ui-preview-label"><span aria-hidden="true"></span>UI Preview — Sample Data</span>
+      <div class="ui-preview-switch" role="group" aria-label="Preview workspace">
+        <button type="button" data-preview-role="OWNER" aria-pressed="true">Owner</button>
+        <button type="button" data-preview-role="ADMIN" aria-pressed="false">Admin</button>
+      </div>
+    </aside>
+    <div id="app"></div>
+    <div id="toast-area" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
+    <script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
+    <script src="assets/js/preview-data.js"></script>
+    <script src="assets/js/preview-court-data.js"></script>
+    <script src="assets/js/preview-booking-data.js"></script>
+    <script src="assets/js/auth-utils.js"></script>
+    <script src="assets/js/schedule-utils.js"></script>
+    <script src="assets/js/qr-scan-gate.js"></script>
+    <script src="assets/js/app.js"></script>
+    <script src="assets/js/preview-controls.js"></script>
+  </body>
+</html>

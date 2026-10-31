@@ -1,26 +1,26 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Đặt sân của tôi · CourtBook</title>
+  <title>My bookings · CourtBook</title>
   <link href="assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
   <link href="assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="assets/tv3.css" rel="stylesheet">
+  <link href="assets/css/theme.css" rel="stylesheet"><link href="assets/css/components.css" rel="stylesheet"><link href="assets/css/layouts.css" rel="stylesheet"><link href="assets/tv3.css" rel="stylesheet">
 </head>
-<body data-page="customer-history">
-  <header class="tv3-topbar sticky-top"><div class="container-fluid px-3 px-lg-5"><div class="d-flex align-items-center justify-content-between py-3 gap-3">
-    <a class="tv3-brand" href="customer.html"><span class="tv3-brand-mark">CB</span>CourtBook</a>
-    <nav class="d-flex align-items-center gap-1"><a class="tv3-nav-link active" href="customer.html">Đặt sân của tôi</a><a class="tv3-nav-link" href="customer/booking-payment.html">Thanh toán</a></nav>
-    <span class="tv3-auth-state d-none d-md-inline"><i class="bi bi-shield-lock me-1"></i>Đăng nhập qua tài khoản hệ thống</span>
+<body class="cb-app" data-page="customer-history">
+  <header class="cb-site-nav sticky-top"><div class="container-fluid px-3 px-lg-5"><div class="d-flex align-items-center justify-content-between py-3 gap-3">
+    <a class="cb-brand" href="customer.html"><span class="cb-brand-mark">CB</span>CourtBook</a>
+    <nav class="d-flex align-items-center gap-1"><a class="cb-nav-link active" href="customer.html">My bookings</a><a class="cb-nav-link" href="customer/booking-payment.html">Payments</a></nav>
+    <span class="cb-auth-state d-none d-md-inline"><i class="bi bi-shield-lock me-1"></i>Secure account access</span>
   </div></div></header>
-  <main class="tv3-shell">
-    <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><div class="tv3-eyebrow">Khu vực khách hàng</div><h1 class="tv3-page-title">Đặt sân của tôi</h1><p class="tv3-subtitle">Theo dõi lịch chơi, thanh toán và vé QR của bạn.</p></div><a class="btn tv3-btn-primary btn-primary rounded-3 px-3" href="customer/booking-payment.html"><i class="bi bi-plus-lg me-2"></i>Tạo booking</a></div>
+  <main class="cb-page">
+    <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><div class="cb-eyebrow">Customer</div><h1 class="cb-page-title">My bookings</h1><p class="cb-subtitle">View your bookings, payments, and entry passes.</p></div><a class="btn cb-btn-primary btn-primary rounded-3 px-3" href="customer/booking-payment.html"><i class="bi bi-plus-lg me-2"></i>New booking</a></div><section class="cb-card p-3 p-md-4 mb-4" aria-label="Court discovery"><div id="court-discovery" class="cb-eyebrow">Browse courts</div><h2 class="h5 mt-1">Find your next court</h2><p class="small text-secondary mb-3">Court listings and availability will appear when the Court service is connected.</p><div class="row g-2"><div class="col-md-4" id="court-details"><div class="cb-integration-tile"><i class="bi bi-info-circle"></i><div><strong>Court details</strong><small>Not available yet</small></div></div></div><div class="col-md-4" id="date-time"><div class="cb-integration-tile"><i class="bi bi-calendar3"></i><div><strong>Select date &amp; time</strong><small>Schedule service not connected</small></div></div></div><div class="col-md-4" id="customer-profile"><div class="cb-integration-tile"><i class="bi bi-person"></i><div><strong>Profile</strong><small>Authentication service not connected</small></div></div></div></div></section>
     <div id="page-message" class="mb-3" hidden></div>
-    <div class="tv3-card p-3 mb-3"><div class="row g-2 align-items-center"><div class="col-md"><div class="input-group"><span class="input-group-text bg-white"><i class="bi bi-search"></i></span><input id="booking-search" class="form-control border-start-0" placeholder="Tìm mã booking hoặc sân" aria-label="Tìm booking"></div></div><div class="col-md-3"><select id="status-filter" class="form-select" aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option>PENDING_PAYMENT</option><option>CONFIRMATION_PENDING</option><option>CONFIRMED</option><option>CHECKED_IN</option><option>CANCELLED</option><option>EXPIRED</option></select></div></div></div>
+    <div class="cb-card p-3 mb-3"><div class="row g-2 align-items-center"><div class="col-md"><div class="input-group"><span class="input-group-text bg-white"><i class="bi bi-search"></i></span><input id="booking-search" class="form-control border-start-0" placeholder="Search booking or court" aria-label="Search bookings"></div></div><div class="col-md-3"><select id="status-filter" class="form-select" aria-label="Filter by status"><option value="">All statuses</option><option>PENDING_PAYMENT</option><option>CONFIRMATION_PENDING</option><option>CONFIRMED</option><option>CHECKED_IN</option><option>CANCELLED</option><option>EXPIRED</option></select></div></div></div>
     <div id="booking-list" class="row g-3"></div>
-    <div class="text-center mt-4"><button id="load-more-bookings" class="btn btn-outline-secondary" hidden>Tải thêm booking</button></div>
-    <p class="tv3-footer mt-4">Thông tin đặt sân được tải trực tiếp từ Booking Service.</p>
+    <div class="text-center mt-4"><button id="load-more-bookings" class="btn btn-outline-secondary" hidden>Load more bookings</button></div>
+    <p class="cb-footer mt-4">Bookings are securely loaded from your account.</p>
   </main>
-  <nav class="tv3-mobile-nav"><a href="customer.html"><i class="bi bi-calendar-check"></i>Đặt sân</a><a href="customer/booking-payment.html"><i class="bi bi-plus-circle"></i>Đặt mới</a></nav>
-  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv3-api.js"></script><script src="assets/js/tv3-customer.js"></script>
+  <nav class="cb-mobile-nav"><a href="customer.html"><i class="bi bi-calendar-check"></i>Bookings</a><a href="customer/booking-payment.html"><i class="bi bi-plus-circle"></i>Payment</a></nav>
+  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv3-navigation.js"></script><script src="assets/js/tv3-api.js"></script><script src="assets/js/tv3-customer.js"></script>
 </body></html>

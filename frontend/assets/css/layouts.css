@@ -1,0 +1,92 @@
+.cb-app .cb-site-nav { background: rgba(255,255,255,.96); border-bottom: 1px solid var(--cb-border); box-shadow: 0 2px 10px rgba(24,37,31,.035); }
+.cb-app .cb-brand { display: inline-flex; align-items: center; color: var(--cb-ink); font-weight: 800; letter-spacing: -.04em; text-decoration: none; font-size: 1.16rem; white-space: nowrap; }
+.cb-app .cb-brand-mark { display: inline-grid; width: 34px; height: 34px; margin-right: .5rem; place-items: center; border-radius: 10px; color: #fff; background: var(--cb-primary); font-size: .8rem; letter-spacing: 0; }
+.cb-app .cb-brand > span:last-child small { display: block; margin-top: 2px; color: #9baa9f; font-size: .62rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+.cb-app .cb-nav-link { color: #58665e; text-decoration: none; font-weight: 600; padding: .52rem .72rem; border-radius: 9px; transition: .16s ease; }
+.cb-app .cb-nav-link:hover, .cb-app .cb-nav-link.active { color: var(--cb-primary-hover); background: #e9f3e9; }
+.cb-app .cb-page { width: min(100% - 2rem, 1200px); margin-inline: auto; padding: 2rem 0 4rem; }
+
+.cb-app .cb-dashboard { min-height: 100vh; }
+.cb-app .cb-sidebar { position: fixed; z-index: 1040; inset: 0 auto 0 0; display: flex; width: 248px; flex-direction: column; overflow-y: auto; background: var(--cb-sidebar); color: #d8e3dc; padding: 22px 15px 18px; transition: transform .22s ease; }
+.cb-app .cb-sidebar .cb-brand { color: #fff; }
+.cb-app .cb-sidebar-label { margin: 1.6rem .7rem .55rem; color: #94a69b; font-size: .72rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+.cb-app .cb-sidebar-nav { display: grid; gap: 4px; }
+.cb-app .cb-side-link { display: flex; align-items: center; gap: .72rem; margin: .22rem 0; padding: .68rem .75rem; border-radius: 9px; color: #d8e3dc; text-decoration: none; font-weight: 580; font-size: .9rem; transition: .16s ease; }
+.cb-app .cb-side-link:hover, .cb-app .cb-side-link.active { color: #fff; background: var(--cb-sidebar-hover); }
+.cb-app .cb-side-link.active { box-shadow: inset 3px 0 #76bd79; }
+.cb-app .cb-side-link .bi { width: 1.15rem; font-size: 1rem; }
+.cb-app .cb-sidebar-footer { margin-top: auto; padding: 14px 8px 0; border-top: 1px solid rgba(255,255,255,.1); color: #9eaea3; font-size: .75rem; }
+.cb-app .cb-main { min-width: 0; min-height: 100vh; margin-left: 248px; }
+.cb-app .cb-app-topbar { position: sticky; z-index: 1020; top: 0; display: flex; min-width: 0; min-height: 67px; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 32px; border-bottom: 1px solid var(--cb-border); background: rgba(255,255,255,.94); backdrop-filter: blur(12px); }
+.cb-app .cb-content { width: 100%; max-width: 1500px; min-width: 0; margin-inline: auto; padding: 30px 32px 42px; }
+.cb-app .cb-top-user { display: flex; flex: 0 0 auto; align-items: center; gap: 9px; margin-left: auto; color: var(--cb-ink); white-space: nowrap; }
+.cb-app .cb-top-user strong { display: block; font-size: .88rem; font-weight: 650; }
+.cb-app .cb-top-user small { display: block; color: var(--cb-muted); font-size: .75rem; }
+.cb-app .cb-avatar { display: inline-grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 50%; background: #dceee2; color: #286648; font-size: .95rem; }
+.cb-app .cb-menu-toggle { display: none; width: 36px; height: 36px; place-items: center; border: 1px solid var(--cb-border); border-radius: 9px; background: #fff; color: #647269; }
+.cb-app .cb-mobile-backdrop { display: none; }
+.cb-app .cb-page-title { margin: 0; color: var(--cb-ink); font-size: clamp(1.55rem, 2.1vw, 2rem); font-weight: 760; letter-spacing: -.04em; line-height: 1.2; }
+.cb-app .cb-eyebrow { color: var(--cb-primary); font-size: .69rem; font-weight: 760; letter-spacing: .105em; text-transform: uppercase; }
+.cb-app .cb-subtitle { max-width: 720px; margin: .45rem 0 0; color: var(--cb-muted); line-height: 1.55; }
+.cb-app .cb-auth-state { color: var(--cb-muted); font-size: .78rem; }
+.cb-app .cb-footer { color: #7c8981; font-size: .76rem; }
+.cb-app .cb-mobile-nav { display: none; }
+.cb-app .cb-customer-links { align-items: center; gap: .15rem; margin-left: auto; }
+.cb-app .cb-customer-menu-toggle { display: none; width: 38px; height: 38px; place-items: center; border: 1px solid var(--cb-border); border-radius: 9px; background: #fff; color: #59665e; font-size: 1.2rem; }
+.cb-app .cb-integration-tile { display: flex; min-height: 62px; align-items: center; gap: .7rem; padding: .7rem; border: 1px solid var(--cb-border); border-radius: var(--cb-radius-md); background: #fafcfb; }
+.cb-app .cb-integration-tile > i { color: var(--cb-primary); font-size: 1.05rem; }
+.cb-app .cb-integration-tile strong, .cb-app .cb-integration-tile small { display: block; }
+.cb-app .cb-integration-tile strong { color: var(--cb-ink); font-size: .82rem; }
+.cb-app .cb-integration-tile small { margin-top: .12rem; color: var(--cb-muted); font-size: .7rem; }
+
+/* Shared login shell for TV1; this styles layout only and provides no auth behavior. */
+.cb-app .cb-login-page { display: grid; min-height: 100vh; min-height: 100svh; grid-template-columns: minmax(280px,1fr) minmax(380px,1fr); background: var(--cb-canvas); }
+.cb-app .cb-login-art { position: relative; display: flex; min-height: 100vh; flex-direction: column; justify-content: space-between; overflow: hidden; padding: 38px 8vw 32px; background: var(--cb-sidebar); color: #fff; }
+.cb-app .cb-login-art::before, .cb-app .cb-login-art::after { position: absolute; width: 420px; height: 420px; border: 1px solid rgba(218,244,225,.12); border-radius: 50%; content: ""; }
+.cb-app .cb-login-art::before { top: 21%; left: 28%; }
+.cb-app .cb-login-art::after { top: 29%; left: 18%; width: 560px; height: 560px; }
+.cb-app .cb-login-art > * { position: relative; z-index: 1; }
+.cb-app .cb-login-form-side { display: grid; place-items: center; padding: clamp(20px,4vw,48px); }
+.cb-app .cb-login-card { width: min(420px,100%); padding: clamp(24px,3.5vw,38px); border: 1px solid var(--cb-border); border-radius: 14px; background: #fff; box-shadow: 0 18px 55px rgba(25,55,37,.08); }
+.cb-app .cb-login-card h1, .cb-app .cb-login-card h2 { margin: 0; font-size: 23px; font-weight: 700; letter-spacing: -.04em; }
+.cb-app .cb-login-card > p { margin: 7px 0 24px; color: var(--cb-muted); font-size: 14px; }
+.cb-app .cb-login-card .form-label { margin-top: 12px; font-size: 14px; }
+.cb-app .cb-login-card .form-control, .cb-app .cb-login-card .form-select, .cb-app .cb-login-card .btn { min-height: 46px; }
+.cb-app .cb-login-card .btn { margin-top: 18px; }
+
+@media (max-width: 1100px) and (min-width: 801px) {
+  .cb-app .cb-sidebar { width: 220px; }
+  .cb-app .cb-main { margin-left: 220px; }
+  .cb-app .cb-app-topbar, .cb-app .cb-content { padding-inline: 22px; }
+}
+@media (max-width: 800px) {
+  .cb-app .cb-sidebar { transform: translateX(-100%); }
+  .cb-app .cb-sidebar.open { transform: translateX(0); }
+  .cb-app .cb-mobile-backdrop.open { position: fixed; z-index: 1030; inset: 0; display: block; border: 0; background: rgba(14,25,18,.38); }
+  .cb-app .cb-main { margin-left: 0; }
+  .cb-app .cb-menu-toggle { display: inline-grid; flex: 0 0 auto; }
+  .cb-app .cb-content { padding: 22px 22px 36px; }
+}
+@media (max-width: 767px) {
+  .cb-app .cb-customer-menu-toggle { display: inline-grid; margin-left: auto; }
+  .cb-app .cb-customer-links { flex-basis: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); padding-top: .45rem; }
+  .cb-app .cb-customer-links.show { display: grid; }
+  .cb-app .cb-customer-links .cb-nav-link { padding: .55rem .5rem; font-size: .8rem; }
+}
+@media (max-width: 800px) {
+  .cb-app .cb-login-page { grid-template-columns: 1fr; }
+  .cb-app .cb-login-art { min-height: 195px; padding: 22px 23px 20px; }
+  .cb-app .cb-login-art::before { top: -65%; left: 36%; }
+  .cb-app .cb-login-art::after { top: -75%; left: 17%; }
+  .cb-app .cb-login-form-side { padding: 20px 15px 32px; }
+}
+@media (max-width: 575px) {
+  .cb-app .cb-page { width: min(100% - 1.25rem, 1200px); padding: 1.25rem .75rem 5.25rem; overflow-x: clip; }
+  .cb-app .cb-app-topbar { min-height: 61px; gap: .65rem; padding-inline: 15px; }
+  .cb-app .cb-content { padding: 22px 15px 30px; }
+  .cb-app .cb-auth-state { max-width: 48vw; text-align: right; }
+  .cb-app .cb-top-user strong { font-size: .8rem; }
+  .cb-app .cb-top-user small { font-size: .68rem; }
+  .cb-app .cb-avatar { width: 31px; height: 31px; flex-basis: 31px; }
+  .cb-app .cb-login-card { padding: 25px 22px; }
+}

@@ -6,14 +6,14 @@
 
   function bookingCard(booking) {
     const when = `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`;
-    return `<article class="tv3-card p-3 h-100">
+    return `<article class="cb-card p-3 h-100">
       <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start">
-        <div><div class="tv3-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1">${api.escape(booking.court_name || `Sân #${booking.court_id}`)}</h2><div class="text-secondary small">${booking.venue_id ? `Địa điểm #${api.escape(booking.venue_id)}` : ""}</div></div>
+        <div><div class="cb-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1">${api.escape(booking.court_name || "Court information unavailable")}</h2><div class="text-secondary small">${api.escape(booking.venue_name || "")}</div></div>
         ${api.statusBadge(booking.status)}
       </div>
-      <hr class="tv3-divider my-3">
+      <hr class="cb-divider my-3">
       <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i>${api.escape(when)}</div>
-      <div class="d-flex justify-content-between align-items-center mt-3"><strong>${api.money(booking.total_amount)}</strong><a class="btn btn-sm btn-outline-secondary" href="customer/booking-detail.html?id=${encodeURIComponent(booking.id)}">Chi tiết <i class="bi bi-arrow-right ms-1"></i></a></div>
+      <div class="d-flex justify-content-between align-items-center mt-3"><strong>${api.money(booking.total_amount)}</strong><a class="btn btn-sm btn-outline-secondary" href="customer/booking-detail.html?id=${encodeURIComponent(booking.id)}">View details <i class="bi bi-arrow-right ms-1"></i></a></div>
     </article>`;
   }
 
@@ -26,19 +26,19 @@
     let records = [];
     let offset = 0;
     try {
-      list.innerHTML = `<div class="col-12"><div class="tv3-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải đặt sân…</div></div>`;
+      list.innerHTML = `<div class="col-12"><div class="cb-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading bookings…</div></div>`;
       records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 100 })}`);
       if (more) more.hidden = records.length < 100;
       function render() {
         const term = (search.value || "").trim().toLowerCase();
         const selected = filter.value;
         const visible = records.filter((booking) => (!selected || booking.status === selected) && (!term || `${booking.booking_code} ${booking.court_name || ""} ${booking.court_id}`.toLowerCase().includes(term)));
-        list.innerHTML = visible.length ? visible.map(bookingCard).join("") : `<div class="col-12"><div class="tv3-card tv3-empty"><div class="tv3-empty-icon"><i class="bi bi-calendar2-x"></i></div><strong>Chưa có đặt sân phù hợp</strong><div class="small mt-1">Thay đổi bộ lọc hoặc tạo đặt sân từ trang chọn lịch.</div></div></div>`;
+        list.innerHTML = visible.length ? visible.map(bookingCard).join("") : `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-x"></i></div><strong>No bookings found</strong><div class="small mt-1">Try changing your filters.</div></div></div>`;
       }
       filter.addEventListener("change", render);
       search.addEventListener("input", render);
       more?.addEventListener("click", async () => {
-        api.withBusy(more, true, "Đang tải thêm…");
+        api.withBusy(more, true, "Loading…");
         try {
           const nextOffset = offset + 100;
           const next = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: nextOffset, limit: 100 })}`);
@@ -58,13 +58,15 @@
 
   function setBookingDetails(booking) {
     api.text(document.querySelector("#booking-code"), booking.booking_code);
-    api.text(document.querySelector("#booking-court"), booking.court_name || `Sân #${booking.court_id}`);
-    api.text(document.querySelector("#booking-venue"), `Địa điểm #${booking.venue_id}`);
+    api.text(document.querySelector("#booking-court"), booking.court_name || "Court information unavailable");
+    const venue = document.querySelector("#booking-venue");
+    api.text(venue, booking.venue_name || "");
+    if (venue) venue.hidden = !booking.venue_name;
     api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
     api.text(document.querySelector("#booking-amount"), api.money(booking.total_amount));
     api.text(document.querySelector("#hold-expiry"), api.dateTime(booking.hold_expires_at));
     const badge = document.querySelector("#booking-status");
-    if (badge) { badge.outerHTML = api.statusBadge(booking.status); document.querySelector(".tv3-status").id = "booking-status"; }
+    if (badge) { badge.outerHTML = api.statusBadge(booking.status); document.querySelector(".cb-status").id = "booking-status"; }
     const payLink = document.querySelector("#pay-link");
     if (payLink) payLink.href = `booking-payment.html?booking_id=${encodeURIComponent(booking.id)}`;
     if (payLink) payLink.hidden = booking.status !== "PENDING_PAYMENT";
@@ -80,19 +82,19 @@
       link.id = "checkin-success-link";
       link.className = "btn btn-outline-success";
       link.href = `checkin-success.html?id=${encodeURIComponent(booking.id)}`;
-      link.textContent = "Xem check-in đã xác nhận";
+      link.textContent = "View check-in confirmation";
       cancel.before(link);
     }
     api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(booking.id)}`).then((payment) => {
       api.text(document.querySelector("#payment-status"), `${payment.status} · ${payment.method} · ${api.money(payment.amount)}`);
-    }).catch((error) => api.text(document.querySelector("#payment-status"), error.status === 404 ? "Chưa tạo payment" : "Chưa lấy được trạng thái Payment"));
+    }).catch((error) => api.text(document.querySelector("#payment-status"), error.status === 404 ? "No payment created" : "Payment status unavailable"));
     if (booking.status === "CHECKED_IN") document.querySelector("#checked-in-note").hidden = false;
   }
 
   async function detail() {
     const message = document.querySelector("#page-message");
     const id = params.get("id");
-    if (!id) return api.showMessage(message, "Thiếu booking ID trong đường dẫn.", "warning");
+    if (!id) return api.showMessage(message, "Booking ID is missing from the link.", "warning");
     try {
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
       setBookingDetails(booking);
@@ -104,11 +106,11 @@
   async function cancel() {
     const button = document.querySelector("#cancel-booking");
     const message = document.querySelector("#page-message");
-    if (!window.confirm("Gửi yêu cầu hủy booking? Backend sẽ kiểm tra điều kiện và không hoàn tiền.")) return;
+    if (!window.confirm("Cancel this booking? Eligibility will be checked and payments are not refunded.")) return;
     api.withBusy(button, true);
     try {
       await api.request("booking", `/api/v1/bookings/${encodeURIComponent(params.get("id"))}/cancel`, { method: "POST" });
-      api.showMessage(message, "Booking đã được backend hủy. Không có khoản hoàn tiền.", "success");
+      api.showMessage(message, "Booking cancelled. Payments are not refunded.", "success");
       await detail();
     } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
     finally { api.withBusy(button, false); }
@@ -123,7 +125,7 @@
       retryVnpay = document.createElement("button");
       retryVnpay.id = "retry-vnpay";
       retryVnpay.className = "btn btn-outline-primary w-100 mt-2";
-      retryVnpay.textContent = "Tạo lại VNPay URL";
+      retryVnpay.textContent = "Create a new VNPay link";
       retryVnpay.hidden = true;
       document.querySelector("#payment-panel").append(retryVnpay);
     }
@@ -139,6 +141,8 @@
     const slotInput = document.querySelector("#slot-id");
     if (slotInput && params.get("slot_id")) slotInput.value = params.get("slot_id");
     const slotForm = document.querySelector("#slot-form");
+    const paymentOptionsPanel = document.querySelector("#payment-options-panel");
+    const courtSelectionNotice = document.querySelector("#court-selection-notice");
     const method = document.querySelector("#payment-method");
     const countdown = document.querySelector("#hold-countdown");
 
@@ -148,23 +152,27 @@
       const cleanParams = new URLSearchParams(params);
       ["vnp_ResponseCode", "vnp_TransactionStatus", "vnp_TxnRef", "vnp_TransactionNo", "vnp_SecureHash", "vnp_SecureHashType", "vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_OrderInfo", "vnp_CardType", "vnp_TmnCode"].forEach((key) => cleanParams.delete(key));
       window.history.replaceState(null, "", `${location.pathname}${cleanParams.size ? `?${cleanParams}` : ""}`);
-      api.showMessage(message, "Đã quay lại từ VNPay. Đang kiểm tra trạng thái từ Payment Service; kết quả trên URL không xác nhận thành công.", "info");
+      api.showMessage(message, "Returned from VNPay. Checking payment status with the payment service.", "info");
     }
     if (params.get("vnpay_return") === "1") {
       params.delete("vnpay_return");
       window.history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}`);
-      api.showMessage(message, "Đã quay lại từ VNPay. Đang kiểm tra trạng thái Payment và Booking từ service.", "info");
+      api.showMessage(message, "Returned from VNPay. Checking payment and booking status.", "info");
     }
 
     async function loadBooking() {
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
       api.text(document.querySelector("#booking-code"), booking.booking_code);
-      api.text(document.querySelector("#court-name"), booking.court_name || `Sân #${booking.court_id}`);
-      api.text(document.querySelector("#venue-name"), `Địa điểm #${booking.venue_id}`);
+      api.text(document.querySelector("#court-name"), booking.court_name || "Court information unavailable");
+      const venueName = document.querySelector("#venue-name");
+      api.text(venueName, booking.venue_name || "");
+      if (venueName) venueName.hidden = !booking.venue_name;
       api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
       api.text(document.querySelector("#booking-price"), api.money(booking.total_amount));
       api.text(document.querySelector("#booking-state"), booking.status);
       if (bookingPanel) bookingPanel.hidden = false;
+      if (paymentOptionsPanel) paymentOptionsPanel.hidden = false;
+      if (courtSelectionNotice) courtSelectionNotice.hidden = true;
       slotForm.hidden = true;
       payButton.hidden = booking.status !== "PENDING_PAYMENT" || Boolean(paymentId);
       const expiry = api.timestamp(booking.hold_expires_at);
@@ -173,7 +181,7 @@
         const remaining = expiry - Date.now();
         if (remaining <= 0) {
           clearInterval(timer);
-          countdown.textContent = "Đang kiểm tra trạng thái giữ sân…";
+          countdown.textContent = "Checking booking status…";
           try { await loadBooking(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
           return;
         }
@@ -185,15 +193,19 @@
 
     slotForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (!slotInput.value) {
+        api.showMessage(message, "Court and time selection is not available yet.", "warning");
+        return;
+      }
       const button = slotForm.querySelector("button[type=submit]");
-      api.withBusy(button, true, "Đang giữ lịch…");
+      api.withBusy(button, true, "Holding your slot…");
       try {
         const result = await api.request("booking", "/api/v1/bookings", { method: "POST", body: JSON.stringify({ slot_id: Number(slotInput.value) }) });
         bookingId = String(result.id);
         params.set("booking_id", bookingId);
         window.history.replaceState(null, "", `${location.pathname}?${params.toString()}`);
         await loadBooking();
-        api.showMessage(message, "Đã nhận booking từ Booking Service.", "success");
+        api.showMessage(message, "Booking created.", "success");
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { api.withBusy(button, false); }
     });
@@ -217,20 +229,20 @@
       if (payment.status === "SUCCESS") {
         try {
           const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
-          if (["CONFIRMED", "CHECKED_IN"].includes(booking.status)) api.showMessage(message, "Thanh toán SUCCESS và booking đã được xác nhận.", "success");
-          else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Thanh toán SUCCESS; booking đang chờ Court xác nhận.", "warning");
+          if (["CONFIRMED", "CHECKED_IN"].includes(booking.status)) api.showMessage(message, "Payment succeeded and your booking is confirmed.", "success");
+          else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Payment succeeded. Your booking is awaiting court confirmation.", "warning");
           else api.showMessage(message, `Payment SUCCESS; booking status: ${booking.status}.`, "info");
           await loadBooking();
-        } catch (_) { api.showMessage(message, "Payment SUCCESS đã được ghi nhận; chưa xác định được booking status.", "warning"); }
+        } catch (_) { api.showMessage(message, "Payment succeeded, but booking status is not yet available.", "warning"); }
       } else if (payment.status === "FAILED") {
-        api.showMessage(message, "Payment thất bại. Trạng thái booking được đọc riêng từ Booking Service.", "danger");
+        api.showMessage(message, "Payment failed. Booking status is checked separately.", "danger");
       } else if (returnedFromVnpay) {
-        api.showMessage(message, "Payment đang được xử lý; đang kiểm tra trạng thái bảo đảm từ Payment Service.", "info");
+        api.showMessage(message, "Payment is processing. Checking for an update…", "info");
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
         retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED";
-        retryVnpay.textContent = "Tạo lần VNPay Sandbox mới";
+        retryVnpay.textContent = "Retry VNPay Sandbox payment";
       }
     }
 
@@ -238,11 +250,12 @@
       try { await loadBooking(); }
       catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
     } else {
-      slotForm.hidden = false;
+      slotForm.hidden = !slotInput.value;
+      courtSelectionNotice.hidden = Boolean(slotInput.value);
+      paymentOptionsPanel.hidden = true;
       payButton.hidden = true;
       method.disabled = true;
       simulateButton.hidden = true;
-      api.showMessage(message, "Chọn lịch/sân ở TV2 rồi chuyển slot_id tại đây. Tạo booking cần Court Service hoạt động.", "info");
     }
 
     if (paymentId) {
@@ -255,7 +268,7 @@
         }
         catch (error) {
           if (error.status !== 404 || attempt === (returnedFromVnpay ? 4 : 0)) {
-            if (error.status !== 404 || returnedFromVnpay) api.showMessage(message, error.status === 404 ? "Chưa xác định được trạng thái thanh toán. Vui lòng tải lại sau." : api.apiError(error), "warning");
+            if (error.status !== 404 || returnedFromVnpay) api.showMessage(message, error.status === 404 ? "Payment status is not available yet. Please try again shortly." : api.apiError(error), "warning");
             break;
           }
           await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -266,8 +279,8 @@
     }
 
     payButton.addEventListener("click", async () => {
-      if (!bookingId) return api.showMessage(message, "Cần tạo booking hợp lệ trước khi bắt đầu thanh toán.", "warning");
-      api.withBusy(payButton, true, "Đang tạo thanh toán…");
+      if (!bookingId) return api.showMessage(message, "Create a valid booking before starting payment.", "warning");
+      api.withBusy(payButton, true, "Starting payment…");
       try {
         if (!paymentId) {
           initiationKey = initiationKey || api.idempotencyKey();
@@ -293,14 +306,14 @@
     simulateButton.addEventListener("click", async () => {
       const result = document.querySelector("#mock-result").value;
       mockAttemptKey = mockAttemptKey || api.idempotencyKey();
-      api.withBusy(simulateButton, true, "Đang gửi kết quả…");
+      api.withBusy(simulateButton, true, "Submitting result…");
       try {
         const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, { method: "POST", headers: { "Idempotency-Key": mockAttemptKey }, body: JSON.stringify({ result, failure_reason: result === "FAILED" ? "Customer selected MOCK failure" : null }) });
         mockAttemptKey = null;
         payment = outcome.payment;
         await loadPayment();
         if (result === "FAILED") {
-          api.showMessage(message, "MOCK attempt thất bại. Bạn có thể thử lại khi hold còn hiệu lực.", "warning");
+          api.showMessage(message, "Mock payment failed. You can retry while the booking hold is active.", "warning");
         }
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { api.withBusy(simulateButton, false); }
@@ -308,7 +321,7 @@
 
     retryVnpay?.addEventListener("click", async () => {
       vnpayAttemptKey = vnpayAttemptKey || api.idempotencyKey();
-      api.withBusy(retryVnpay, true, "Đang tạo lần thử mới…");
+      api.withBusy(retryVnpay, true, "Creating a new attempt…");
       try {
         const result = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/vnpay/create-url`, { method: "POST", headers: { "Idempotency-Key": vnpayAttemptKey } });
         location.assign(result.payment_url);
@@ -322,22 +335,22 @@
     const button = document.querySelector("#issue-qr");
     const id = params.get("id");
     let booking;
-    if (!id) return api.showMessage(message, "Thiếu booking ID trong đường dẫn.", "warning");
+    if (!id) return api.showMessage(message, "Booking ID is missing from the link.", "warning");
     try {
       booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
       api.text(document.querySelector("#qr-booking-code"), booking.booking_code);
-      api.text(document.querySelector("#qr-court"), booking.court_name || `Sân #${booking.court_id}`);
+      api.text(document.querySelector("#qr-court"), booking.court_name || "Court information unavailable");
       api.text(document.querySelector("#qr-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
       api.text(document.querySelector("#qr-state"), booking.status);
       if (booking.status !== "CONFIRMED") {
         button.disabled = true;
-        return api.showMessage(message, "QR chỉ được cấp cho booking đã CONFIRMED.", "warning");
+        return api.showMessage(message, "QR codes are available only for confirmed bookings.", "warning");
       }
     } catch (error) { button.disabled = true; return api.showMessage(message, api.apiError(error), "danger"); }
     button.addEventListener("click", async () => {
-      api.withBusy(button, true, "Đang cấp QR…");
+      api.withBusy(button, true, "Creating QR code…");
       try {
-        if (!window.QRCode) throw new Error("Thư viện QR chưa tải. Chưa tạo token mới.");
+        if (!window.QRCode) throw new Error("The QR library could not load. No new token was created.");
         const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}/qr`, { method: "POST" });
         const target = document.querySelector("#qr-code");
         target.replaceChildren();
@@ -345,7 +358,7 @@
         document.querySelector("#qr-result").hidden = false;
         document.querySelector("#qr-placeholder").hidden = true;
         api.text(document.querySelector("#qr-issued"), api.dateTime(result.issued_at));
-        api.showMessage(message, "QR mới đã cấp. QR cũ (nếu có) đã bị vô hiệu hóa.", "success");
+        api.showMessage(message, "A new QR code is ready. Any previous code has been revoked.", "success");
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { api.withBusy(button, false); }
     });
@@ -354,15 +367,15 @@
   async function checkinSuccess() {
     const message = document.querySelector("#page-message");
     const id = params.get("id");
-    if (!id) return api.showMessage(message, "Thiếu booking ID. Chưa thể xác minh check-in.", "warning");
+    if (!id) return api.showMessage(message, "Booking ID is missing. Check-in cannot be verified.", "warning");
     try {
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
-      if (booking.status !== "CHECKED_IN") throw new Error("Booking Service chưa xác nhận trạng thái CHECKED_IN.");
+      if (booking.status !== "CHECKED_IN") throw new Error("The booking service has not confirmed check-in.");
       document.querySelector("#verified-state").hidden = false;
       api.text(document.querySelector("#success-code"), booking.booking_code);
-      api.text(document.querySelector("#success-court"), booking.court_name || `Sân #${booking.court_id}`);
+      api.text(document.querySelector("#success-court"), booking.court_name || "Court information unavailable");
       api.text(document.querySelector("#success-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
-      api.showMessage(message, "Check-in đã được xác minh từ trạng thái Booking Service.", "success");
+      api.showMessage(message, "Check-in verified by the booking service.", "success");
     } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
   }
 

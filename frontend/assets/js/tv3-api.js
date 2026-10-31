@@ -7,10 +7,10 @@
   async function getAccessToken() {
     const auth = window.TV1_AUTH;
     if (!auth || typeof auth.getAccessToken !== "function") {
-      throw new Error("Phiên đăng nhập chưa được kết nối. Cần TV1 cung cấp window.TV1_AUTH.getAccessToken() để dùng JWT hiện có.");
+      throw new Error("Sign in to view your bookings. Authentication is not connected yet.");
     }
     const token = await auth.getAccessToken();
-    if (!token || typeof token !== "string") throw new Error("Bạn cần đăng nhập bằng tài khoản hệ thống trước khi tiếp tục.");
+    if (!token || typeof token !== "string") throw new Error("Sign in to continue.");
     return token;
   }
 
@@ -24,7 +24,7 @@
     try {
       response = await fetch(`${base.replace(/\/$/, "")}${path}`, Object.assign({}, opts, { headers }));
     } catch (_) {
-      throw new Error(`Không kết nối được ${service === "payment" ? "Payment" : "Booking"} Service. Kiểm tra service, địa chỉ API và CORS/gateway.`);
+      throw new Error(`We couldn't reach the ${service === "payment" ? "payment" : "booking"} service. Please try again later.`);
     }
     const contentType = response.headers.get("content-type") || "";
     const data = contentType.includes("application/json") ? await response.json() : null;
@@ -55,14 +55,14 @@
 
   function money(value) {
     const number = Number(value);
-    return Number.isFinite(number) ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(number) : "—";
+    return Number.isFinite(number) ? new Intl.NumberFormat("en-US", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(number) : "—";
   }
 
   function dateTime(value) {
     if (!value) return "—";
     const normalized = typeof value === "string" && !value.includes("Z") && !/[+-][0-9]{2}:?[0-9]{2}$/.test(value) ? value + "Z" : value;
     const date = new Date(normalized);
-    return Number.isNaN(date.valueOf()) ? String(value) : new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(date);
+    return Number.isNaN(date.valueOf()) ? String(value) : new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" }).format(date);
   }
 
   function text(element, value) {
@@ -75,12 +75,15 @@
 
   function statusBadge(status) {
     const value = status || "UNKNOWN";
-    return `<span class="tv3-status" data-status="${escape(value)}">${escape(value.replaceAll("_", " "))}</span>`;
+    return `<span class="cb-status" data-status="${escape(value)}">${escape(value.replaceAll("_", " "))}</span>`;
   }
 
   function showMessage(element, message, kind) {
     if (!element) return;
-    element.className = `alert alert-${kind || "info"} mb-0`;
+    const authNotice = /sign in to view your bookings|sign in to continue|session has expired/i.test(String(message));
+    element.className = authNotice ? "cb-auth-notice mb-0" : `alert alert-${kind || "info"} mb-0`;
+    if (authNotice) element.setAttribute("role", "status");
+    else element.setAttribute("role", "alert");
     element.textContent = message;
     element.hidden = false;
   }
@@ -94,7 +97,7 @@
     if (busy) {
       button.dataset.originalText = button.textContent;
       button.disabled = true;
-      button.textContent = label || "Đang xử lý…";
+      button.textContent = label || "Working…";
     } else {
       button.disabled = false;
       if (button.dataset.originalText) button.textContent = button.dataset.originalText;
@@ -102,12 +105,12 @@
   }
 
   function apiError(error) {
-    if (error && error.status === 401) return "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.";
-    if (error && error.status === 403) return "Tài khoản hiện tại không có quyền thực hiện thao tác này.";
-    if (error && error.status === 404) return "Không tìm thấy dữ liệu theo yêu cầu.";
+    if (error && error.status === 401) return "Your session has expired. Please sign in again.";
+    if (error && error.status === 403) return "You don't have permission to do that.";
+    if (error && error.status === 404) return "We couldn't find the requested information.";
     if (error && error.status === 409) return error.message;
-    if (error && error.status === 503) return `Tính năng tạm thời chưa sẵn sàng: ${error.message}`;
-    return error && error.message ? error.message : "Đã xảy ra lỗi không xác định.";
+    if (error && error.status === 503) return "This feature is temporarily unavailable. Please try again later.";
+    return error && error.message ? error.message : "Something went wrong. Please try again.";
   }
 
   function timestamp(value) {
