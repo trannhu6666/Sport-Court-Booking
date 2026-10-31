@@ -1,0 +1,81 @@
+(function () {
+  "use strict";
+  const api = window.TV3;
+  const page = document.body.dataset.page;
+
+  function tableRow(booking, role) {
+    const detail = role === "admin" ? `admin/booking-detail.html?id=${encodeURIComponent(booking.id)}` : `owner/booking-detail.html?id=${encodeURIComponent(booking.id)}`;
+    const customer = role === "admin" ? `<td>Customer #${api.escape(booking.customer_id)}</td>` : "";
+    return `<tr><td><span class="tv3-primary-cell">${api.escape(booking.booking_code)}</span><div class="small text-secondary">#${api.escape(booking.id)}</div></td><td>${api.escape(booking.court_name || `Court #${booking.court_id}`)}<div class="small text-secondary">Venue #${api.escape(booking.venue_id)}</div></td>${customer}<td>${api.escape(api.dateTime(booking.start_time))}</td><td>${api.money(booking.total_amount)}</td><td>${api.statusBadge(booking.status)}</td><td><a class="btn btn-sm btn-outline-secondary" href="${detail}">View</a></td></tr>`;
+  }
+
+  async function bookings(role) {
+    const body = document.querySelector("#bookings-body");
+    const message = document.querySelector("#page-message");
+    const search = document.querySelector("#booking-search");
+    const filter = document.querySelector("#status-filter");
+    const summary = document.querySelector("#summary-cards");
+    let records = [];
+    try {
+      records = await api.request("booking", role === "admin" ? "/api/v1/admin/bookings?offset=0&limit=100" : "/api/v1/owner/bookings?offset=0&limit=100");
+      function render() {
+        const q = search.value.trim().toLowerCase();
+        const status = filter.value;
+        const visible = records.filter((row) => (!status || row.status === status) && (!q || `${row.booking_code} ${row.court_id} ${row.venue_id} ${row.customer_id}`.toLowerCase().includes(q)));
+      body.innerHTML = visible.length ? visible.map((row) => tableRow(row, role)).join("") : `<tr><td colspan="${role === "admin" ? 7 : 6}"><div class="tv3-empty">Không có booking trong dữ liệu đã tải.</div></td></tr>`;
+        if (summary) {
+          const paid = records.filter((row) => ["CONFIRMED", "CHECKED_IN", "COMPLETED"].includes(row.status)).length;
+          const checked = records.filter((row) => row.status === "CHECKED_IN").length;
+          const revenue = records.filter((row) => ["CONFIRMED", "CHECKED_IN", "COMPLETED"].includes(row.status)).reduce((sum, row) => sum + Number(row.total_amount || 0), 0);
+          summary.innerHTML = `<div class="col-6 col-xl-3"><div class="tv3-stat"><div class="tv3-stat-label">Booking đã tải</div><div class="tv3-stat-value">${records.length}</div><div class="tv3-stat-note">Tối đa 100 bản ghi gần nhất</div></div></div><div class="col-6 col-xl-3"><div class="tv3-stat"><div class="tv3-stat-label">Đã xác nhận / check-in</div><div class="tv3-stat-value">${paid}</div><div class="tv3-stat-note">Trong tập dữ liệu đã tải</div></div></div><div class="col-6 col-xl-3"><div class="tv3-stat"><div class="tv3-stat-label">Đã check-in</div><div class="tv3-stat-value">${checked}</div><div class="tv3-stat-note">Trong tập dữ liệu đã tải</div></div></div><div class="col-6 col-xl-3"><div class="tv3-stat"><div class="tv3-stat-label">Giá trị đã xác nhận</div><div class="tv3-stat-value fs-5">${api.money(revenue)}</div><div class="tv3-stat-note">Không phải tổng doanh thu toàn hệ thống</div></div></div>`;
+        }
+      }
+      search.addEventListener("input", render);
+      filter.addEventListener("change", render);
+      render();
+    } catch (error) {
+      body.innerHTML = "";
+      api.showMessage(message, role === "owner" && error.status === 503 ? "BLOCKED: Owner booking list đang fail-closed cho đến khi TV2 cung cấp contract xác minh quyền sở hữu venue." : api.apiError(error), error.status === 503 ? "warning" : "danger");
+      const limit = document.querySelector("#scope-note");
+      if (limit) limit.hidden = false;
+    }
+  }
+
+  async function detail() {
+    const id = new URLSearchParams(location.search).get("id");
+    const message = document.querySelector("#page-message");
+    if (!id) return api.showMessage(message, "Thiếu booking ID.", "warning");
+    try {
+      const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
+      api.text(document.querySelector("#detail-code"), booking.booking_code);
+      api.text(document.querySelector("#detail-customer"), `Customer #${booking.customer_id}`);
+      api.text(document.querySelector("#detail-court"), booking.court_name || `Court #${booking.court_id}`);
+      api.text(document.querySelector("#detail-venue"), `Venue #${booking.venue_id}`);
+      api.text(document.querySelector("#detail-slot"), `Slot #${booking.slot_id}`);
+      api.text(document.querySelector("#detail-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
+      api.text(document.querySelector("#detail-amount"), api.money(booking.total_amount));
+      api.text(document.querySelector("#detail-hold"), api.dateTime(booking.hold_expires_at));
+      const badge = document.querySelector("#detail-status");
+      badge.outerHTML = api.statusBadge(booking.status);
+      document.querySelector("#detail-panel").hidden = false;
+      if (booking.status === "CHECKED_IN") document.querySelector("#checkin-info").hidden = false;
+    } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+  }
+
+  async function checkins() {
+    const body = document.querySelector("#checkins-body");
+    const message = document.querySelector("#page-message");
+    try {
+      const rows = await api.request("booking", "/api/v1/admin/bookings?offset=0&limit=100");
+      const checked = rows.filter((row) => row.status === "CHECKED_IN");
+      body.innerHTML = checked.length ? checked.map((row) => `<tr><td class="fw-semibold">${api.escape(row.booking_code)}</td><td>${api.escape(row.customer_id)}</td><td>${api.escape(row.court_name || `Court #${row.court_id}`)}</td><td>${api.escape(api.dateTime(row.start_time))}</td><td>${api.statusBadge(row.status)}</td><td>Thời điểm check-in không có trong BookingRead</td></tr>`).join("") : `<tr><td colspan="6"><div class="tv3-empty">Không có booking CHECKED_IN trong 100 booking mới nhất đã tải.</div></td></tr>`;
+      document.querySelector("#checkins-limit").hidden = false;
+      document.querySelector("#checkins-panel").hidden = false;
+    } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+  }
+
+  if (page === "admin-bookings") bookings("admin");
+  if (page === "owner-bookings") bookings("owner");
+  if (page === "admin-detail" || page === "owner-detail") detail();
+  if (page === "admin-checkins") checkins();
+})();
