@@ -1,7 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PaymentCreate(BaseModel):
+    booking_id: int = Field(gt=0)
+    method: Literal["MOCK", "VNPAY"] = "MOCK"
+
+
+class PaymentSimulate(BaseModel):
+    result: Literal["SUCCESS", "FAILED"]
+    failure_reason: str | None = Field(default=None, max_length=255)
 
 
 class PaymentRead(BaseModel):
@@ -17,11 +28,15 @@ class PaymentRead(BaseModel):
     paid_at: datetime | None = None
 
 
-class PaymentAttemptRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+class PaymentResult(BaseModel):
+    payment: PaymentRead
+    attempt_no: int | None = None
+    notification_status: str | None = None
 
+
+class VnpayUrlResult(BaseModel):
+    payment_id: int
     attempt_no: int
-    idempotency_key: str
-    result: str
-    failure_reason: str | None = None
-    attempted_at: datetime
+    txn_ref: str
+    payment_url: str
+    status: str

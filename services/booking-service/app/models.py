@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Numeric, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -10,11 +10,13 @@ from app.database import Base
 class Booking(Base):
     __tablename__ = "bookings"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     booking_code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
     customer_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    customer_email: Mapped[str | None] = mapped_column(String(255))
     venue_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     court_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    court_name: Mapped[str | None] = mapped_column(String(150))
     slot_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     hold_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -25,6 +27,8 @@ class Booking(Base):
     paid_at: Mapped[datetime | None] = mapped_column(DateTime)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
@@ -38,7 +42,7 @@ class Booking(Base):
 class BookingQRToken(Base):
     __tablename__ = "booking_qr_tokens"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), unique=True, nullable=False)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
@@ -50,7 +54,7 @@ class BookingQRToken(Base):
 class CheckinLog(Base):
     __tablename__ = "checkin_logs"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     booking_id: Mapped[int | None] = mapped_column(ForeignKey("bookings.id"))
     owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     result: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -63,7 +67,7 @@ class CheckinLog(Base):
 class EmailLog(Base):
     __tablename__ = "email_logs"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=False)
     recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
     email_type: Mapped[str] = mapped_column(String(30), nullable=False)
