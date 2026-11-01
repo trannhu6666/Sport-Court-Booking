@@ -1,7 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -9,21 +8,22 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.config import Settings
 from app.models import Payment, PaymentAttempt, PaymentNotification
 from app.vnpay import build_payment_url, canonical_params, sign_params, verify_signature
 
 
-def sandbox_settings():
-    return SimpleNamespace(
-        vnpay_tmn_code="TESTCODE",
-        vnpay_hash_secret="test-sandbox-secret",
-        vnpay_payment_url="https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
-        vnpay_return_url="https://merchant.test/api/v1/payments/vnpay/return",
-        vnpay_ipn_url="https://merchant.test/api/v1/payments/vnpay/ipn",
-        vnpay_frontend_return_url="http://localhost:5500/customer/booking-payment.html",
-        booking_service_url="http://booking.test",
-        internal_service_token="internal-test-token",
-    )
+def sandbox_settings() -> Settings:
+    return Settings.model_validate({
+        "VNPAY_TMN_CODE": "TESTCODE",
+        "VNPAY_HASH_SECRET": "test-sandbox-secret",
+        "VNPAY_PAYMENT_URL": "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+        "VNPAY_RETURN_URL": "https://merchant.test/api/v1/payments/vnpay/return",
+        "VNPAY_IPN_URL": "https://merchant.test/api/v1/payments/vnpay/ipn",
+        "VNPAY_FRONTEND_RETURN_URL": "http://localhost:5500/customer/booking-payment.html",
+        "booking_service_url": "http://booking.test",
+        "internal_service_token": "internal-test-token",
+    })
 
 
 def signed(settings, values):
@@ -80,10 +80,10 @@ def test_checksum_changes_when_any_parameter_changes():
 
 def test_missing_vnpay_credentials_fail_closed(client, monkeypatch):
     import app.api
-    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(
-        vnpay_tmn_code="", vnpay_hash_secret="", vnpay_payment_url="",
-        vnpay_return_url="", vnpay_ipn_url="",
-    ))
+    monkeypatch.setattr(app.api, "get_settings", lambda: Settings.model_validate({
+        "VNPAY_TMN_CODE": "", "VNPAY_HASH_SECRET": "", "VNPAY_PAYMENT_URL": "",
+        "VNPAY_RETURN_URL": "", "VNPAY_IPN_URL": "",
+    }))
     api, *_ = client
     payment = create_vnpay_payment(client)
     response = create_attempt(client, payment["id"])

@@ -1,0 +1,33 @@
+TV3 evidence execution record
+Date: 2026-11-01 (Asia/Bangkok)
+Branch: feature/tv3-backend
+
+Booking MySQL configuration (secret values not printed):
+- services/booking-service/.env exists: yes
+- BOOKING_DATABASE_URL key exists in .env: yes
+- Stored/effective password is placeholder: yes
+- Process BOOKING_DATABASE_URL override: no
+- Config path: absolute service-local .env; same result from repository root and service working directory
+- Action taken: none; did not connect using placeholder; did not edit .env or database
+
+MySQL service: MySQL80 Running / Automatic
+Payment MySQL read-only check: MySQL 8.0.46; database soa_court_payment_db
+Tables: payment_attempts, payment_notifications, payments
+Constraints: PKs; internal FKs payment_attempts/payment_notifications -> payments; UNIQUE payments.booking_id, payment idempotency key/payment code, payment_attempts.idempotency_key, gateway_txn_ref, and (payment_id, attempt_no); payment_notifications.payment_id UNIQUE
+Cross-database foreign keys: 0
+Booking database: NOT CONNECTED (placeholder password); no schema claim
+
+Full tests:
+- Booking: python -m pytest -q -> 31 passed, 40 warnings
+- Payment: python -m pytest -q -> 29 passed, 2 warnings
+- Booking QR/email subset: python -m pytest -q tests/test_qr_email.py tests/test_notifications.py -> 12 passed, 11 warnings
+- Payment VNPay/API subset: python -m pytest -q tests/test_vnpay.py tests/test_payment_api.py -> 22 passed, 1 warning
+Targeted counts are subsets of the corresponding full suite.
+
+Browser:
+- Playwright Chromium headless, local static frontend server only; external/API requests blocked.
+- Viewports: 1365x900 and 390x844.
+- Customer: history, booking details, payment, QR and check-in confirmation routes; no fake booking/payment/QR data supplied.
+- Management Preview: Owner/Admin schedule screenshots show UI Preview — Sample Data label.
+- Total PNG captures: 14 under docs/test-evidence/screenshots/.
+- No real Gmail send, VNPay transaction, or Auth/Court API call.

@@ -239,7 +239,7 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
     if now < booking.start_time - timedelta(minutes=30) or now > booking.end_time:
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "OUTSIDE_CHECKIN_WINDOW")
         raise HTTPException(409, "Check-in is allowed from 30 minutes before start until booking end")
-    consumed = db.execute(
+    consumed = db.connection().execute(
         update(BookingQRToken).where(BookingQRToken.id == qr_record.id, BookingQRToken.used_at.is_(None))
         .values(used_at=now)
     )
@@ -247,7 +247,7 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
         db.rollback()
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "QR_ALREADY_USED")
         raise HTTPException(409, "QR was consumed by another check-in request")
-    checked_in = db.execute(
+    checked_in = db.connection().execute(
         update(Booking).where(Booking.id == booking.id, Booking.status == "CONFIRMED")
         .values(status="CHECKED_IN", checked_in_at=now)
     )

@@ -31,8 +31,17 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _get_payment_or_404(db: Session, payment_id: int) -> Payment:
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
+    return payment
+
+
 def _vnpay_url(payment: Payment, attempt: PaymentAttempt, request: Request) -> str:
     settings = get_settings()
+    if attempt.gateway_txn_ref is None:
+        raise HTTPException(409, "VNPay transaction reference is unavailable")
     return build_payment_url(
         payment_code=payment.payment_code,
         txn_ref=attempt.gateway_txn_ref,
@@ -111,7 +120,8 @@ def create_payment(payload: PaymentCreate, idempotency_key: str = Header(alias="
     except (IntegrityError, OperationalError) as exc:
         db.rollback()
         prior = db.scalar(select(Payment).where(Payment.idempotency_key == idempotency_key))
-        if prior and prior.booking_id == payload.booking_id and prior.customer_id == principal.user_id:
+        if (prior and prior.booking_id == payload.booking_id and prior.customer_id == principal.user_id
+                and prior.method == payload.method):
             return {"payment": prior}
         if isinstance(exc, OperationalError):
             raise HTTPException(503, "Payment database is temporarily unavailable") from exc
@@ -123,7 +133,7 @@ def simulate_payment(payment_id: int, payload: PaymentSimulate, idempotency_key:
     if principal.role != "CUSTOMER":
         raise HTTPException(403, "Customers only")
     payment = db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
-    if not payment:
+    if payment is None:
         raise HTTPException(404, "Payment not found")
     if payment.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to access this payment")
@@ -153,7 +163,7 @@ def simulate_payment(payment_id: int, payload: PaymentSimulate, idempotency_key:
             db.rollback()
             repeated = db.scalar(select(PaymentAttempt).where(PaymentAttempt.idempotency_key == idempotency_key))
             if repeated and repeated.payment_id == payment_id and repeated.result == payload.result and repeated.failure_reason == payload.failure_reason:
-                return {"payment": db.get(Payment, payment_id), "attempt_no": repeated.attempt_no}
+                return {"payment": _get_payment_or_404(db, payment_id), "attempt_no": repeated.attempt_no}
             raise HTTPException(409, "Payment attempt conflicts with another request") from exc
         db.refresh(payment)
         return {"payment": payment, "attempt_no": attempt_no}
@@ -171,7 +181,7 @@ def simulate_payment(payment_id: int, payload: PaymentSimulate, idempotency_key:
         repeated = db.scalar(select(PaymentAttempt).where(PaymentAttempt.idempotency_key == idempotency_key))
         if repeated and repeated.payment_id == payment_id and repeated.result == payload.result and repeated.failure_reason == payload.failure_reason:
             notice = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
-            return {"payment": db.get(Payment, payment_id), "attempt_no": repeated.attempt_no, "notification_status": notice.status if notice else None}
+            return {"payment": _get_payment_or_404(db, payment_id), "attempt_no": repeated.attempt_no, "notification_status": notice.status if notice else None}
         raise HTTPException(409, "Payment attempt conflicts with another request") from exc
     _notify_booking(payment, notification, db)
     db.refresh(notification)
@@ -186,7 +196,7 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
     if not credentials_ready(settings):
         raise HTTPException(503, "VNPay Sandbox credentials and callback URLs are not configured")
     payment = db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
-    if not payment:
+    if payment is None:
         raise HTTPException(404, "Payment not found")
     if payment.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to access this payment")
@@ -224,7 +234,7 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
         db.rollback()
         previous = db.scalar(select(PaymentAttempt).where(PaymentAttempt.idempotency_key == idempotency_key))
         if previous and previous.payment_id == payment.id and previous.gateway_txn_ref:
-            current = db.get(Payment, payment.id)
+            current = _get_payment_or_404(db, payment.id)
             return {"payment_id": current.id, "attempt_no": previous.attempt_no, "txn_ref": previous.gateway_txn_ref,
                     "payment_url": _vnpay_url(current, previous, request), "status": previous.result}
         raise HTTPException(409, "VNPay attempt conflicts with another request") from exc
@@ -240,10 +250,15 @@ def vnpay_return(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(400, "Invalid VNPay return signature")
     if params.get("vnp_TmnCode") != settings.vnpay_tmn_code:
         raise HTTPException(400, "Invalid VNPay merchant")
-    attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.gateway_txn_ref == params.get("vnp_TxnRef")))
-    if not attempt:
+    txn_ref = params.get("vnp_TxnRef")
+    if not txn_ref:
+        raise HTTPException(404, "VNPay transaction not found")
+    attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.gateway_txn_ref == txn_ref))
+    if attempt is None:
         raise HTTPException(404, "VNPay transaction not found")
     payment = db.get(Payment, attempt.payment_id)
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
     try:
         if int(params.get("vnp_Amount", "")) != amount_to_vnp(payment.amount):
             raise HTTPException(400, "VNPay return amount mismatch")
@@ -273,10 +288,15 @@ def vnpay_ipn(request: Request, db: Session = Depends(get_db)):
         return reply("97", "Invalid signature")
     if params.get("vnp_TmnCode") != settings.vnpay_tmn_code:
         return reply("97", "Invalid merchant")
-    attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.gateway_txn_ref == params.get("vnp_TxnRef")).with_for_update())
-    if not attempt:
+    txn_ref = params.get("vnp_TxnRef")
+    if not txn_ref:
+        return reply("01", "Order not found")
+    attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.gateway_txn_ref == txn_ref).with_for_update())
+    if attempt is None:
         return reply("01", "Order not found")
     payment = db.scalar(select(Payment).where(Payment.id == attempt.payment_id).with_for_update())
+    if payment is None:
+        return reply("01", "Order not found")
     if payment.method != "VNPAY":
         return reply("01", "Order not found")
     try:
@@ -298,13 +318,16 @@ def vnpay_ipn(request: Request, db: Session = Depends(get_db)):
             attempt.gateway_paid_at = datetime.strptime(params["vnp_PayDate"], "%Y%m%d%H%M%S").replace(tzinfo=VNPAY_TZ).astimezone(timezone.utc).replace(tzinfo=None)
         except ValueError:
             return reply("99", "Invalid payment date")
+    notification_to_notify: PaymentNotification | None = None
     if response_code == "00" and transaction_status == "00":
         attempt.result = "SUCCESS"
         payment.status = "SUCCESS"
         payment.paid_at = attempt.gateway_paid_at or utcnow()
         notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
         if notification is None:
-            db.add(PaymentNotification(payment=payment, status="PENDING", attempts=0))
+            notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
+            db.add(notification)
+        notification_to_notify = notification
     else:
         attempt.result = "FAILED"
         attempt.failure_reason = f"VNPay response={response_code}, status={transaction_status}"[:255]
@@ -314,17 +337,14 @@ def vnpay_ipn(request: Request, db: Session = Depends(get_db)):
     except IntegrityError:
         db.rollback()
         return reply("99", "Unable to persist transaction result")
-    if payment.status == "SUCCESS":
-        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id))
-        _notify_booking(payment, notification, db)
+    if notification_to_notify is not None:
+        _notify_booking(payment, notification_to_notify, db)
     return reply("00", "Confirm Success")
 
 
 @router.get("/api/v1/payments/{payment_id}", response_model=PaymentRead, tags=["payments"])
 def get_payment(payment_id: int, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    payment = db.get(Payment, payment_id)
-    if not payment:
-        raise HTTPException(404, "Payment not found")
+    payment = _get_payment_or_404(db, payment_id)
     if principal.role != "ADMIN" and not (principal.role == "CUSTOMER" and payment.customer_id == principal.user_id):
         raise HTTPException(403, "Not allowed to access this payment")
     return payment
@@ -352,7 +372,7 @@ def admin_payments(principal: Principal = Depends(current_principal), db: Sessio
 @router.post("/internal/payments/{payment_id}/notify-booking", dependencies=[Depends(require_internal)], tags=["internal"])
 def retry_booking_notification(payment_id: int, db: Session = Depends(get_db)):
     payment = db.get(Payment, payment_id)
-    if not payment or payment.status != "SUCCESS":
+    if payment is None or payment.status != "SUCCESS":
         raise HTTPException(404, "Successful payment not found")
     notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
     if not notification:

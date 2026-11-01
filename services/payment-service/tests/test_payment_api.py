@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 
 import httpx
@@ -100,3 +101,30 @@ def test_concurrent_duplicate_initiation_returns_single_payment(client):
         responses = list(pool.map(lambda _: request_once(), range(2)))
     assert all(response.status_code == 201 for response in responses), [(response.status_code, response.text) for response in responses]
     assert responses[0].json()["payment"]["id"] == responses[1].json()["payment"]["id"]
+
+
+def test_concurrent_same_idempotency_key_with_different_method_conflicts(client, monkeypatch):
+    import app.api
+
+    api, booking, *_ = client
+    barrier = Barrier(2)
+    original_context = booking.payment_context
+
+    def synchronized_context(booking_id):
+        context = original_context(booking_id)
+        barrier.wait(timeout=5)
+        return context
+
+    monkeypatch.setattr(app.api.booking_gateway, "payment_context", synchronized_context)
+
+    def request(method):
+        return api.post(
+            "/api/v1/payments",
+            headers={"Idempotency-Key": "same-key-different-method"},
+            json={"booking_id": 91, "method": method},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(request, ("MOCK", "VNPAY")))
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
