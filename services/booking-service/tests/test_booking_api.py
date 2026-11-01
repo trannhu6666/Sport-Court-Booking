@@ -39,7 +39,7 @@ def test_history_and_booking_ownership(client, context):
 
 
 def test_cancellation_policy_and_no_refund(client, context):
-    api, _, factory = client
+    api, court, factory = client
     booking = Booking(booking_code="BK-CANCEL", customer_id=7, venue_id=3, court_id=4, slot_id=55, hold_id="h-cancel",
                       start_time=datetime.utcnow()+timedelta(hours=2), end_time=datetime.utcnow()+timedelta(hours=3),
                       total_amount=25, status="CONFIRMED", hold_expires_at=datetime.utcnow()+timedelta(minutes=5), paid_at=datetime.utcnow())
@@ -49,6 +49,71 @@ def test_cancellation_policy_and_no_refund(client, context):
     assert response.status_code == 200
     assert response.json()["booking"]["status"] == "CANCELLED"
     assert response.json()["refund_issued"] is False
+    assert court.releases == ["h-cancel"]
+
+
+def test_cancellation_remains_confirmed_when_court_release_fails(client, monkeypatch):
+    from fastapi import HTTPException
+    import app.api
+
+    api, _, factory = client
+    booking = Booking(booking_code="BK-CANCEL-RELEASE-FAIL", customer_id=7, venue_id=3, court_id=4, slot_id=551,
+                      hold_id="h-cancel-release-fail", start_time=datetime.utcnow()+timedelta(hours=2),
+                      end_time=datetime.utcnow()+timedelta(hours=3), total_amount=25, status="CONFIRMED",
+                      hold_expires_at=datetime.utcnow()+timedelta(minutes=5), paid_at=datetime.utcnow())
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+
+    def failed_release(_hold_id):
+        raise HTTPException(503, "Court unavailable")
+
+    monkeypatch.setattr(app.api.court_gateway, "release", failed_release)
+    response = api.post(f"/api/v1/bookings/{booking_id}/cancel")
+    assert response.status_code == 503
+    with factory() as db:
+        assert db.get(Booking, booking_id).status == "CONFIRMED"
+
+
+def test_checked_in_booking_completes_when_read_after_end(client, monkeypatch):
+    import app.api
+
+    api, _, factory = client
+    observed_at = datetime(2030, 1, 1, 12, 0, 0)
+    booking = Booking(booking_code="BK-COMPLETE", customer_id=7, venue_id=3, court_id=4, slot_id=552,
+                      hold_id="h-complete", start_time=observed_at-timedelta(hours=1),
+                      end_time=observed_at-timedelta(seconds=1), total_amount=25, status="CHECKED_IN",
+                      hold_expires_at=observed_at-timedelta(hours=1), paid_at=observed_at-timedelta(hours=2),
+                      checked_in_at=observed_at-timedelta(minutes=30))
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+    monkeypatch.setattr(app.api, "utcnow", lambda: observed_at)
+
+    response = api.get(f"/api/v1/bookings/{booking_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "COMPLETED"
+    with factory() as db:
+        saved = db.get(Booking, booking_id)
+        assert saved.status == "COMPLETED"
+        assert saved.completed_at == observed_at
+
+
+def test_checked_in_booking_is_not_completed_before_end(client, monkeypatch):
+    import app.api
+
+    api, _, factory = client
+    observed_at = datetime(2030, 1, 1, 12, 0, 0)
+    booking = Booking(booking_code="BK-NOT-COMPLETE", customer_id=7, venue_id=3, court_id=4, slot_id=553,
+                      hold_id="h-not-complete", start_time=observed_at-timedelta(hours=1),
+                      end_time=observed_at+timedelta(seconds=1), total_amount=25, status="CHECKED_IN",
+                      hold_expires_at=observed_at-timedelta(hours=1), paid_at=observed_at-timedelta(hours=2),
+                      checked_in_at=observed_at-timedelta(minutes=30))
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+    monkeypatch.setattr(app.api, "utcnow", lambda: observed_at)
+
+    response = api.get(f"/api/v1/bookings/{booking_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "CHECKED_IN"
 
 
 def test_cancellation_rejected_after_window(client):

@@ -41,6 +41,15 @@ def _expire_if_needed(booking: Booking, db: Session) -> None:
             pass
 
 
+def _complete_if_needed(booking: Booking, db: Session) -> None:
+    """Complete a checked-in booking when a request observes it past its end time."""
+    now = utcnow()
+    if booking.status == "CHECKED_IN" and booking.end_time <= now:
+        booking.status = "COMPLETED"
+        booking.completed_at = now
+        db.commit()
+
+
 def _visible_to(principal: Principal, booking: Booking) -> bool:
     if principal.role == "ADMIN":
         return True
@@ -96,6 +105,7 @@ def create_booking(payload: BookingCreate, principal: Principal = Depends(curren
         raise HTTPException(403, "Customers only")
     for existing in db.scalars(select(Booking).where(Booking.customer_id == principal.user_id, Booking.slot_id == payload.slot_id, Booking.status.in_(ACTIVE_STATUSES))):
         _expire_if_needed(existing, db)
+        _complete_if_needed(existing, db)
         if existing.status in ACTIVE_STATUSES:
             raise HTTPException(409, "An active booking already exists for this slot")
     hold = court_gateway.hold(payload.slot_id, principal.user_id)
@@ -138,6 +148,7 @@ def my_bookings(principal: Principal = Depends(current_principal), db: Session =
     bookings = list(db.scalars(select(Booking).where(Booking.customer_id == principal.user_id).order_by(Booking.created_at.desc()).offset(offset).limit(limit)))
     for booking in bookings:
         _expire_if_needed(booking, db)
+        _complete_if_needed(booking, db)
     return bookings
 
 
@@ -149,6 +160,7 @@ def get_booking(booking_id: int, principal: Principal = Depends(current_principa
     _expire_if_needed(booking, db)
     if not _visible_to(principal, booking):
         raise HTTPException(403, "Not allowed to view this booking")
+    _complete_if_needed(booking, db)
     return booking
 
 
@@ -166,6 +178,12 @@ def cancel_booking(booking_id: int, principal: Principal = Depends(current_princ
         raise HTTPException(409, "Booking is not eligible for cancellation")
     if now > booking.paid_at + timedelta(minutes=30) or now >= booking.start_time:
         raise HTTPException(409, "Cancellation window has ended")
+    # Keep the booking confirmed if Court cannot release the reservation, so the
+    # customer can retry cancellation after the Court integration recovers.
+    try:
+        court_gateway.release(booking.hold_id)
+    except HTTPException as exc:
+        raise HTTPException(503, "Court Service could not release the reservation") from exc
     booking.status = "CANCELLED"
     booking.cancelled_at = now
     db.commit()
@@ -236,9 +254,9 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "QR_ALREADY_USED")
         raise HTTPException(409, "QR was already used")
     now = utcnow()
-    if now < booking.start_time - timedelta(minutes=30) or now > booking.end_time:
+    if now < booking.start_time - timedelta(minutes=30) or now >= booking.end_time:
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "OUTSIDE_CHECKIN_WINDOW")
-        raise HTTPException(409, "Check-in is allowed from 30 minutes before start until booking end")
+        raise HTTPException(409, "Check-in is allowed from 30 minutes before start until before booking end")
     consumed = db.connection().execute(
         update(BookingQRToken).where(BookingQRToken.id == qr_record.id, BookingQRToken.used_at.is_(None))
         .values(used_at=now)
@@ -304,7 +322,10 @@ def owner_revenue(venue_id: int = Query(gt=0), date_from: date | None = None, da
 def admin_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
     if principal.role != "ADMIN":
         raise HTTPException(403, "Admins only")
-    return list(db.scalars(select(Booking).order_by(Booking.created_at.desc()).offset(offset).limit(limit)))
+    bookings = list(db.scalars(select(Booking).order_by(Booking.created_at.desc()).offset(offset).limit(limit)))
+    for booking in bookings:
+        _complete_if_needed(booking, db)
+    return bookings
 
 
 @router.get("/api/v1/admin/check-ins", response_model=list[CheckinAuditRead], tags=["check-in"])

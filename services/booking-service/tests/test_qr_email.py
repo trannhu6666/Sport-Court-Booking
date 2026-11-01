@@ -100,6 +100,34 @@ def test_qr_rejected_outside_checkin_window(client, context, start_delta, end_de
         assert db.scalar(select(CheckinLog).where(CheckinLog.booking_id == booking_id)).reason == "OUTSIDE_CHECKIN_WINDOW"
 
 
+@pytest.mark.parametrize(("end_offset", "expected_status"), [(1, 200), (0, 409)])
+def test_qr_checkin_end_time_boundary(client, context, monkeypatch, end_offset, expected_status):
+    import app.api
+
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    token = issue_qr(api, booking_id)
+    observed_at = datetime(2030, 1, 1, 12, 0, 0)
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        booking.start_time = observed_at - timedelta(minutes=10)
+        booking.end_time = observed_at + timedelta(microseconds=end_offset)
+        db.commit()
+    monkeypatch.setattr(app.api, "utcnow", lambda: observed_at)
+    context["principal"] = Principal(8, "OWNER")
+
+    response = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+    assert response.status_code == expected_status, response.text
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        if expected_status == 200:
+            assert booking.status == "CHECKED_IN"
+        else:
+            assert booking.status == "CONFIRMED"
+            log = db.scalar(select(CheckinLog).where(CheckinLog.booking_id == booking_id))
+            assert log.reason == "OUTSIDE_CHECKIN_WINDOW"
+
+
 def test_wrong_venue_customer_and_cancelled_booking_are_rejected(client, context):
     api, _, factory = client
     booking_id = seed_booking(factory, venue_id=3)
