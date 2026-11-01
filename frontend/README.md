@@ -6,7 +6,11 @@ Static HTML, CSS and vanilla JavaScript for the Customer website and the reused 
 
 | Role | Entry | Main pages |
 |---|---|---|
-| Customer | `customer.html` | Booking history, payment, detail, QR ticket and check-in result |
+| Customer | `customer.html` | Home |
+| Customer | `customer/find-courts.html`, `customer/court-detail.html` | Court search and venue detail (TV2 integration pending) |
+| Customer | `customer/booking-payment.html` | Booking creation and payment (TV3) |
+| Customer | `customer/my-bookings.html`, `customer/booking-detail.html`, `customer/booking-qr.html`, `customer/checkin-success.html` | Booking history, cancellation, QR ticket and check-in result (TV3) |
+| Customer | `customer/account.html` | Account entry point (TV1 integration pending) |
 | Owner | `owner.html` | Management SPA: dashboard, venues/courts, schedule, bookings, QR check-in, revenue and settings |
 | Admin | `admin.html` | Management SPA: dashboard, users, venue registry, schedule, bookings, check-in audit and settings |
 
@@ -20,12 +24,29 @@ From the repository root:
 python -m http.server 5500 --directory frontend
 ```
 
-Open `http://localhost:5500/customer.html`, `owner.html`, or `admin.html`. Management requires an actual Auth Service sign-in and role claim; no preview identity is included.
+Open `http://localhost:5500/customer.html`, `customer/find-courts.html`, `customer/my-bookings.html`, `customer/account.html`, `owner.html`, or `admin.html`. Management requires an actual Auth Service sign-in and role claim; no preview identity is included.
+
+## Customer page handoff contracts
+
+- Shared navigation is rendered by `assets/js/tv3-navigation.js`; page paths are ordinary static HTML routes and remain usable without a build step.
+- TV2 owns Court Search, Court Detail, and time slot selection. After receiving a real selected slot from Court Service, TV2 calls `window.TV3Navigation.startBookingForSlot(slot.id)`. The helper validates a positive numeric slot ID and stores it in tab-scoped `sessionStorage` under `tv3.selectedSlotId`, then navigates to Booking/Payment. It does not call an invented Court API or create sample bookings.
+- Booking/Payment reads the selected slot from that handoff and sends only `{slot_id}` to `POST /api/v1/bookings`. The Booking Service owns hold, price calculation, and the `PENDING_PAYMENT` state. After successful creation, the slot handoff is cleared; only the non-secret `booking_id` is retained in the checkout URL for reload and payment return.
+- Payment initiation and attempt IDs/keys, JWTs, and payment credentials are not added to the URL. Existing booking detail and QR links use the non-secret booking identifier needed to load the protected API resource.
+- TV1 owns authentication and profile pages. Its integration contract is `window.TV1_AUTH.getAccessToken()`. The shared API adapter requests a token through that function and sends it only as an `Authorization: Bearer` header; TV3 does not put it in a URL or browser storage. If TV1's adapter is absent, protected actions fail with an authentication state instead of fake success.
+- TV3 owns Booking, Payment, booking history, cancellation, payment status, and QR. API state is always read from Booking/Payment services. The lifecycle shown by the UI follows `PENDING_PAYMENT` → `CONFIRMATION_PENDING` → `CONFIRMED`; a payment result or browser return alone is not rendered as confirmed.
+
+### File ownership for parallel work
+
+| Member | Ownership | Integration boundary |
+|---|---|---|
+| TV1 (Vy) | `customer/account.html` and TV1-owned auth/profile screens/scripts | Provide the approved `window.TV1_AUTH.getAccessToken()` adapter and verified session/role behavior; do not expose bearer tokens to TV3 pages. |
+| TV2 (Như) | `customer/find-courts.html`, `customer/court-detail.html` and Court search/detail/slot scripts | Consume real Court API results and call `TV3Navigation.startBookingForSlot(slot.id)` after a user selects an available slot. |
+| TV3 (Trân) | `customer/booking-payment.html`, `customer/my-bookings.html`, `customer/booking-detail.html`, `customer/booking-qr.html`, `customer/checkin-success.html`, `assets/js/tv3-customer.js` | Use the Booking/Payment contracts documented in `docs/api-endpoints.md`; do not fabricate auth, court, booking, or payment success. |
 
 ## Service routing and current limits
 
 Local development defaults are Auth `8000`, Booking `8001`, Payment `8002`, and provisional Court `8003`, configured in `management/assets/js/config.js`. TV1 still needs to confirm Auth routes/JWT handoff, and TV2 still needs to confirm Court routes and ownership behavior. Booking and Payment requests use API Contract v2. Cross-service browser access also requires an approved gateway or service CORS configuration.
 
-TV3 owner booking, check-in, revenue and Admin booking/audit pages render real API responses and show empty/error states when unavailable. Venue ownership is always checked server-side. Do not paste tokens into the page or treat a VNPay Return URL as payment confirmation. Customer forms do not ask for `slot_id` or `hold_id`; a real Court selection flow is still needed before booking creation can start.
+TV3 owner booking, check-in, revenue and Admin booking/audit pages render real API responses and show empty/error states when unavailable. Venue ownership is always checked server-side. Do not paste tokens into the page or treat a VNPay Return URL as payment confirmation. The customer booking form only accepts `slot_id` through the documented slot handoff; a real Court selection flow is still needed before booking creation can start.
 
 Bootstrap 5.3.3, Bootstrap Icons 1.11.3, QRCode.js 1.0.0 and html5-qrcode 2.3.8 are local under `assets/vendor/`, with their licenses. The browser UI has no build step.

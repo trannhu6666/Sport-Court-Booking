@@ -4,6 +4,14 @@
   const params = new URLSearchParams(location.search);
   const page = document.body.dataset.page;
 
+  function renderStatus(element, status) {
+    if (!element) return;
+    const value = status || "UNKNOWN";
+    element.classList.add("cb-status");
+    element.dataset.status = value;
+    element.textContent = value.replaceAll("_", " ");
+  }
+
   function bookingCard(booking) {
     const when = `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`;
     return `<article class="cb-card p-3 h-100">
@@ -13,7 +21,7 @@
       </div>
       <hr class="cb-divider my-3">
       <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i>${api.escape(when)}</div>
-      <div class="d-flex justify-content-between align-items-center mt-3"><strong>${api.money(booking.total_amount)}</strong><a class="btn btn-sm btn-outline-secondary" href="customer/booking-detail.html?id=${encodeURIComponent(booking.id)}">View details <i class="bi bi-arrow-right ms-1"></i></a></div>
+      <div class="d-flex justify-content-between align-items-center mt-3"><strong>${api.money(booking.total_amount)}</strong><a class="btn btn-sm btn-outline-secondary" href="booking-detail.html?id=${encodeURIComponent(booking.id)}">View details <i class="bi bi-arrow-right ms-1"></i></a></div>
     </article>`;
   }
 
@@ -33,7 +41,13 @@
         const term = (search.value || "").trim().toLowerCase();
         const selected = filter.value;
         const visible = records.filter((booking) => (!selected || booking.status === selected) && (!term || `${booking.booking_code} ${booking.court_name || ""} ${booking.court_id}`.toLowerCase().includes(term)));
-        list.innerHTML = visible.length ? visible.map(bookingCard).join("") : `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-x"></i></div><strong>No bookings found</strong><div class="small mt-1">Try changing your filters.</div></div></div>`;
+        if (visible.length) {
+          list.innerHTML = visible.map(bookingCard).join("");
+        } else if (!records.length) {
+          list.innerHTML = `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-plus"></i></div><strong>No bookings yet</strong><div class="small mt-1">When you book a court, it will appear here.</div><a class="btn btn-sm btn-outline-secondary mt-3" href="find-courts.html">Explore courts</a></div></div>`;
+        } else {
+          list.innerHTML = `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-x"></i></div><strong>No bookings found</strong><div class="small mt-1">Try changing your filters.</div></div></div>`;
+        }
       }
       filter.addEventListener("change", render);
       search.addEventListener("input", render);
@@ -65,8 +79,7 @@
     api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
     api.text(document.querySelector("#booking-amount"), api.money(booking.total_amount));
     api.text(document.querySelector("#hold-expiry"), api.dateTime(booking.hold_expires_at));
-    const badge = document.querySelector("#booking-status");
-    if (badge) { badge.outerHTML = api.statusBadge(booking.status); document.querySelector(".cb-status").id = "booking-status"; }
+    renderStatus(document.querySelector("#booking-status"), booking.status);
     const payLink = document.querySelector("#pay-link");
     if (payLink) payLink.href = `booking-payment.html?booking_id=${encodeURIComponent(booking.id)}`;
     if (payLink) payLink.hidden = booking.status !== "PENDING_PAYMENT";
@@ -133,13 +146,14 @@
     let paymentId = params.get("payment_id");
     const returnedFromVnpay = params.get("vnpay_return") === "1" || params.has("vnp_ResponseCode") || params.has("vnp_TransactionStatus");
     let payment = null;
+    let bookingStatus = null;
     let initiationKey = null;
     let mockAttemptKey = null;
     let vnpayAttemptKey = null;
     let timer;
     const bookingPanel = document.querySelector("#booking-summary");
     const slotInput = document.querySelector("#slot-id");
-    if (slotInput && params.get("slot_id")) slotInput.value = params.get("slot_id");
+    if (slotInput) slotInput.value = params.get("slot_id") || window.TV3Navigation?.getSelectedSlotId() || "";
     const slotForm = document.querySelector("#slot-form");
     const paymentOptionsPanel = document.querySelector("#payment-options-panel");
     const courtSelectionNotice = document.querySelector("#court-selection-notice");
@@ -162,6 +176,7 @@
 
     async function loadBooking() {
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
+      bookingStatus = booking.status;
       api.text(document.querySelector("#booking-code"), booking.booking_code);
       api.text(document.querySelector("#court-name"), booking.court_name || "Court information unavailable");
       const venueName = document.querySelector("#venue-name");
@@ -169,19 +184,32 @@
       if (venueName) venueName.hidden = !booking.venue_name;
       api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
       api.text(document.querySelector("#booking-price"), api.money(booking.total_amount));
-      api.text(document.querySelector("#booking-state"), booking.status);
+      renderStatus(document.querySelector("#booking-state"), booking.status);
       if (bookingPanel) bookingPanel.hidden = false;
       if (paymentOptionsPanel) paymentOptionsPanel.hidden = false;
       if (courtSelectionNotice) courtSelectionNotice.hidden = true;
       slotForm.hidden = true;
       payButton.hidden = booking.status !== "PENDING_PAYMENT" || Boolean(paymentId);
+      method.disabled = booking.status !== "PENDING_PAYMENT" || Boolean(paymentId);
       const expiry = api.timestamp(booking.hold_expires_at);
       clearInterval(timer);
+      if (booking.status !== "PENDING_PAYMENT") {
+        countdown.textContent = booking.status === "CONFIRMATION_PENDING" ? "Awaiting court" : "Not required";
+        return;
+      }
+      if (!Number.isFinite(expiry)) {
+        countdown.textContent = "Timer unavailable";
+        return;
+      }
+      if (expiry <= Date.now()) {
+        countdown.textContent = "Hold expired";
+        return;
+      }
       timer = setInterval(async () => {
         const remaining = expiry - Date.now();
         if (remaining <= 0) {
           clearInterval(timer);
-          countdown.textContent = "Checking booking status…";
+          countdown.textContent = "Hold expired";
           try { await loadBooking(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
           return;
         }
@@ -202,7 +230,9 @@
       try {
         const result = await api.request("booking", "/api/v1/bookings", { method: "POST", body: JSON.stringify({ slot_id: Number(slotInput.value) }) });
         bookingId = String(result.id);
+        window.TV3Navigation?.clearSelectedSlot();
         params.set("booking_id", bookingId);
+        params.delete("slot_id");
         window.history.replaceState(null, "", `${location.pathname}?${params.toString()}`);
         await loadBooking();
         api.showMessage(message, "Booking created.", "success");
@@ -222,14 +252,15 @@
       method.value = payment.method;
       method.disabled = true;
       api.text(document.querySelector("#payment-code"), payment.payment_code);
-      api.text(document.querySelector("#payment-state"), payment.status);
+      renderStatus(document.querySelector("#payment-state"), payment.status);
       document.querySelector("#payment-panel").hidden = false;
-      simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS";
+      simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       payButton.hidden = true;
       if (payment.status === "SUCCESS") {
         try {
           const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
-          if (["CONFIRMED", "CHECKED_IN"].includes(booking.status)) api.showMessage(message, "Payment succeeded and your booking is confirmed.", "success");
+          if (booking.status === "CONFIRMED") api.showMessage(message, "Payment succeeded and your court booking is confirmed.", "success");
+          else if (booking.status === "CHECKED_IN") api.showMessage(message, "Payment succeeded. Your booking has been checked in.", "success");
           else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Payment succeeded. Your booking is awaiting court confirmation.", "warning");
           else api.showMessage(message, `Payment SUCCESS; booking status: ${booking.status}.`, "info");
           await loadBooking();
@@ -241,7 +272,7 @@
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
-        retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED";
+        retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED" || bookingStatus !== "PENDING_PAYMENT";
         retryVnpay.textContent = "Retry VNPay Sandbox payment";
       }
     }
@@ -288,8 +319,6 @@
           paymentId = String(initiated.payment.id);
           method.disabled = true;
           payment = initiated.payment;
-          params.set("payment_id", paymentId);
-          window.history.replaceState(null, "", `${location.pathname}?${params.toString()}`);
         }
         if (method.value === "VNPAY") {
           vnpayAttemptKey = vnpayAttemptKey || api.idempotencyKey();
@@ -311,6 +340,8 @@
         const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, { method: "POST", headers: { "Idempotency-Key": mockAttemptKey }, body: JSON.stringify({ result, failure_reason: result === "FAILED" ? "Customer selected MOCK failure" : null }) });
         mockAttemptKey = null;
         payment = outcome.payment;
+        renderStatus(document.querySelector("#payment-state"), payment.status);
+        simulateButton.hidden = payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
         await loadPayment();
         if (result === "FAILED") {
           api.showMessage(message, "Mock payment failed. You can retry while the booking hold is active.", "warning");

@@ -1,4 +1,29 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>My booking QR · CourtBook</title><link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet"></head>
-<body class="cb-app" data-page="customer-qr"><header class="cb-site-nav"><div class="container py-3 d-flex justify-content-between"><a class="cb-brand" href="../customer.html"><span class="cb-brand-mark">CB</span>CourtBook</a><a class="cb-nav-link" href="../customer.html">My bookings</a></div></header><main class="cb-page"><div class="text-center mb-4"><div class="cb-eyebrow">Entry pass</div><h1 class="cb-page-title">My Booking QR</h1><p class="cb-subtitle">Available for confirmed bookings only.</p></div><div id="page-message" class="mb-3" hidden></div><div class="row justify-content-center"><div class="col-md-8 col-lg-6"><section class="cb-card p-3 p-md-4 text-center"><div class="fw-bold fs-5" id="qr-court">—</div><div class="text-secondary" id="qr-booking-code">—</div><div class="small mt-2" id="qr-time">—</div><div class="mt-3">Status: <span id="qr-state" class="fw-bold"></span></div><div class="tv3-qr-frame my-4"><div id="qr-placeholder" class="text-secondary"><i class="bi bi-qr-code fs-1 d-block mb-2"></i>Your QR code will appear after it is issued.</div><div id="qr-result" hidden><div id="qr-code" class="d-flex justify-content-center"></div><div class="small text-secondary mt-3">Issued <span id="qr-issued"></span></div></div></div><button id="issue-qr" class="btn btn-primary cb-btn-primary w-100">Create or refresh QR</button><p class="cb-alert small mt-3 mb-0">Refreshing revokes the previous unused code. The token stays in page memory and is never saved in browser storage.</p><div class="small text-secondary mt-3">Use the QR code from 30 minutes before your booking until it ends.</div></section></div></div></main>
-<script src="../assets/vendor/qrcodejs/1.0.0/qrcode.min.js"></script><script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
+  <title>Booking QR | CourtBook</title>
+  <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet">
+</head>
+<body class="cb-app" data-page="customer-qr">
+  <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
+  <main class="cb-page cb-customer-subpage">
+    <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="my-bookings.html"><i class="bi bi-arrow-left me-1"></i>My bookings</a><span aria-hidden="true">/</span><span>Entry QR</span></nav>
+    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Your entry pass</div><h1 class="cb-page-title">Booking QR</h1><p class="cb-subtitle">Show this code to the venue Owner for check-in.</p></div><span class="cb-auth-state"><i class="bi bi-shield-lock me-1"></i>Keep your QR private</span></div>
+    <div id="page-message" class="mb-3" hidden aria-live="polite"></div>
+    <div class="row justify-content-center"><div class="col-md-9 col-lg-7 col-xl-6">
+      <section class="cb-card cb-qr-ticket p-3 p-md-4" aria-labelledby="qr-court">
+        <div class="cb-ticket-heading"><div class="cb-brand"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</div><span class="cb-ticket-label"><i class="bi bi-ticket-perforated me-1"></i>Entry ticket</span></div>
+        <hr class="cb-divider my-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2"><div><h2 class="h4 mb-1" id="qr-court">Court information unavailable</h2><div class="cb-mono small text-secondary" id="qr-booking-code">--</div></div><span class="cb-status" id="qr-state"></span></div>
+        <div class="cb-ticket-time mt-3"><i class="bi bi-calendar-event"></i><span id="qr-time">--</span></div>
+        <div class="tv3-qr-frame my-4"><div id="qr-placeholder" class="cb-qr-placeholder"><span class="cb-qr-placeholder-icon"><i class="bi bi-qr-code"></i></span><strong>Your entry QR will appear here</strong><span>Available after your booking is confirmed.</span></div><div id="qr-result" hidden><div id="qr-code" class="d-flex justify-content-center"></div><div class="small text-secondary mt-3">Issued <span id="qr-issued"></span></div></div></div>
+        <button id="issue-qr" class="btn btn-primary cb-btn-primary w-100"><i class="bi bi-qr-code me-2"></i>Create or refresh QR</button>
+        <div class="cb-service-note mt-3"><i class="bi bi-shield-check"></i><div><strong>One-time check-in code</strong><p class="mb-0">Refreshing replaces the previous unused code. The token is kept in page memory only and is never saved in browser storage. Check-in is available from 30 minutes before start until before the booking ends.</p></div></div>
+      </section>
+    </div></div>
+  </main>
+  <script src="../assets/vendor/qrcodejs/1.0.0/qrcode.min.js"></script><script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script>
+</body>
+</html>

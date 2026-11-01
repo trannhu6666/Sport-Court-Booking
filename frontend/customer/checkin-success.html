@@ -1,3 +1,23 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Check-in confirmation · CourtBook</title><link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet"></head>
-<body class="cb-app" data-page="customer-checkin-success"><header class="cb-site-nav"><div class="container py-3"><a class="cb-brand" href="../customer.html"><span class="cb-brand-mark">CB</span>CourtBook</a></div></header><main class="cb-page"><div id="page-message" class="mb-3" hidden></div><section id="verified-state" class="cb-card p-4 p-md-5 mx-auto text-center" style="max-width:620px" hidden><div class="cb-empty-icon" style="width:64px;height:64px;font-size:1.7rem"><i class="bi bi-check-lg"></i></div><div class="cb-eyebrow mt-3">Booking Service verified</div><h1 class="cb-page-title mt-1">Check-in complete</h1><p class="cb-subtitle">Verified by the booking service.</p><hr class="cb-divider my-4"><div class="d-flex justify-content-between py-2"><span class="text-secondary">Booking</span><strong id="success-code"></strong></div><div class="d-flex justify-content-between py-2"><span class="text-secondary">Court</span><strong id="success-court"></strong></div><div class="d-flex justify-content-between py-2"><span class="text-secondary">Booking time</span><strong id="success-time" class="text-end"></strong></div><a href="../customer.html" class="btn btn-primary cb-btn-primary w-100 mt-4">Back to my bookings</a></section><div class="text-center mt-4"><a href="../customer.html" class="small">Booking history</a></div></main><script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
+  <title>Check-in status | CourtBook</title>
+  <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet">
+</head>
+<body class="cb-app" data-page="customer-checkin-success">
+  <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
+  <main class="cb-page cb-customer-subpage">
+    <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="my-bookings.html"><i class="bi bi-arrow-left me-1"></i>My bookings</a><span aria-hidden="true">/</span><span>Check-in status</span></nav>
+    <div id="page-message" class="mb-3" hidden aria-live="polite"></div>
+    <section id="verified-state" class="cb-card cb-checkin-result mx-auto p-4 p-md-5 text-center" hidden aria-labelledby="checkin-title">
+      <span class="cb-checkin-icon"><i class="bi bi-check-lg"></i></span><div class="cb-eyebrow mt-3">Verified by Booking Service</div><h1 id="checkin-title" class="cb-page-title mt-1">Check-in complete</h1><p class="cb-subtitle mx-auto">Your booking has been checked in successfully.</p>
+      <hr class="cb-divider my-4">
+      <dl class="cb-checkin-details text-start"><div><dt>Booking reference</dt><dd id="success-code"></dd></div><div><dt>Court</dt><dd id="success-court"></dd></div><div><dt>Booking time</dt><dd id="success-time"></dd></div></dl>
+      <a href="my-bookings.html" class="btn btn-primary cb-btn-primary w-100 mt-3"><i class="bi bi-journal-check me-2"></i>Back to my bookings</a>
+    </section>
+  </main>
+  <script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script>
+</body>
+</html>

@@ -1,26 +1,28 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My bookings · CourtBook</title>
-  <link href="assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
-  <link href="assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
+  <title>Home | CourtBook</title>
+  <link href="assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
   <link href="assets/css/theme.css" rel="stylesheet"><link href="assets/css/components.css" rel="stylesheet"><link href="assets/css/layouts.css" rel="stylesheet"><link href="assets/tv3.css" rel="stylesheet">
 </head>
-<body class="cb-app" data-page="customer-history">
-  <header class="cb-site-nav sticky-top"><div class="container-fluid px-3 px-lg-5"><div class="d-flex align-items-center justify-content-between py-3 gap-3">
-    <a class="cb-brand" href="customer.html"><span class="cb-brand-mark">CB</span>CourtBook</a>
-    <nav class="d-flex align-items-center gap-1"><a class="cb-nav-link active" href="customer.html">My bookings</a><a class="cb-nav-link" href="customer/booking-payment.html">Payments</a></nav>
-    <span class="cb-auth-state d-none d-md-inline"><i class="bi bi-shield-lock me-1"></i>Secure account access</span>
-  </div></div></header>
-  <main class="cb-page">
-    <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><div class="cb-eyebrow">Customer</div><h1 class="cb-page-title">My bookings</h1><p class="cb-subtitle">View your bookings, payments, and entry passes.</p></div><a class="btn cb-btn-primary btn-primary rounded-3 px-3" href="customer/booking-payment.html"><i class="bi bi-plus-lg me-2"></i>New booking</a></div><section class="cb-card p-3 p-md-4 mb-4" aria-label="Court discovery"><div id="court-discovery" class="cb-eyebrow">Browse courts</div><h2 class="h5 mt-1">Find your next court</h2><p class="small text-secondary mb-3">Court listings and availability will appear when the Court service is connected.</p><div class="row g-2"><div class="col-md-4" id="court-details"><div class="cb-integration-tile"><i class="bi bi-info-circle"></i><div><strong>Court details</strong><small>Not available yet</small></div></div></div><div class="col-md-4" id="date-time"><div class="cb-integration-tile"><i class="bi bi-calendar3"></i><div><strong>Select date &amp; time</strong><small>Schedule service not connected</small></div></div></div><div class="col-md-4" id="customer-profile"><div class="cb-integration-tile"><i class="bi bi-person"></i><div><strong>Profile</strong><small>Authentication service not connected</small></div></div></div></div></section>
-    <div id="page-message" class="mb-3" hidden></div>
-    <div class="cb-card p-3 mb-3"><div class="row g-2 align-items-center"><div class="col-md"><div class="input-group"><span class="input-group-text bg-white"><i class="bi bi-search"></i></span><input id="booking-search" class="form-control border-start-0" placeholder="Search booking or court" aria-label="Search bookings"></div></div><div class="col-md-3"><select id="status-filter" class="form-select" aria-label="Filter by status"><option value="">All statuses</option><option>PENDING_PAYMENT</option><option>CONFIRMATION_PENDING</option><option>CONFIRMED</option><option>CHECKED_IN</option><option>CANCELLED</option><option>EXPIRED</option></select></div></div></div>
-    <div id="booking-list" class="row g-3"></div>
-    <div class="text-center mt-4"><button id="load-more-bookings" class="btn btn-outline-secondary" hidden>Load more bookings</button></div>
-    <p class="cb-footer mt-4">Bookings are securely loaded from your account.</p>
+<body class="cb-app" data-page="customer-home">
+  <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
+  <main class="cb-page cb-customer-home">
+    <section class="cb-customer-hero" aria-labelledby="welcome-title">
+      <div class="cb-customer-hero-copy"><span class="cb-hero-kicker"><i class="bi bi-stars me-2"></i>Make time for your game</span><h1 id="welcome-title">Find your court.<br>Own your moment.</h1><p>Discover a place to play and keep every booking in one simple view.</p><a class="btn btn-light cb-hero-action" href="customer/find-courts.html">Find a court <i class="bi bi-arrow-right ms-2"></i></a></div>
+      <div class="cb-hero-art" aria-hidden="true"><span class="cb-hero-orbit"></span><span class="cb-hero-ball"><i class="bi bi-dribbble"></i></span></div>
+    </section>
+    <section class="cb-card cb-discovery-card mt-4" aria-labelledby="home-actions-title">
+      <div class="cb-section-heading"><div><div class="cb-eyebrow">Your CourtBook</div><h2 id="home-actions-title" class="h4 mb-0">Where would you like to go?</h2></div></div>
+      <div class="cb-discovery-links">
+        <a href="customer/find-courts.html"><i class="bi bi-search"></i><span><strong>Find courts</strong><small>Search venues and available times</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
+        <a href="customer/my-bookings.html"><i class="bi bi-calendar-check"></i><span><strong>My bookings</strong><small>View your reservations and QR tickets</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
+        <a href="customer/account.html"><i class="bi bi-person-circle"></i><span><strong>My account</strong><small>Sign-in and profile services</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
+      </div>
+    </section>
+    <footer class="cb-customer-footer"><a class="cb-brand" href="customer.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a><span>Play more. Plan less.</span></footer>
   </main>
-  <nav class="cb-mobile-nav"><a href="customer.html"><i class="bi bi-calendar-check"></i>Bookings</a><a href="customer/booking-payment.html"><i class="bi bi-plus-circle"></i>Payment</a></nav>
-  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv3-navigation.js"></script><script src="assets/js/tv3-api.js"></script><script src="assets/js/tv3-customer.js"></script>
-</body></html>
+  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv3-navigation.js"></script>
+</body>
+</html>

@@ -1,4 +1,31 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Booking details · CourtBook</title><link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"><link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet"></head>
-<body class="cb-app" data-page="customer-detail"><header class="cb-site-nav"><div class="container py-3 d-flex justify-content-between"><a class="cb-brand" href="../customer.html"><span class="cb-brand-mark">CB</span>CourtBook</a><a class="cb-nav-link" href="../customer.html">My bookings</a></div></header><main class="cb-page"><div class="mb-4"><div class="cb-eyebrow">Customer</div><h1 class="cb-page-title">Booking details</h1></div><div id="page-message" class="mb-3" hidden></div><div id="checked-in-note" class="alert alert-success mb-3" hidden>Your check-in is confirmed.</div>
-<section id="booking-detail-panel" class="cb-card p-3 p-md-4" hidden><div class="d-flex flex-wrap justify-content-between gap-3 align-items-start"><div><div class="cb-eyebrow">Booking code</div><h2 id="booking-code" class="h3 cb-mono mt-1"></h2></div><span id="booking-status"></span></div><hr class="cb-divider my-4"><div class="row g-4"><div class="col-md-6"><div class="cb-detail-label">Court / venue</div><div id="booking-court" class="cb-detail-value mt-1"></div><div id="booking-venue" class="small text-secondary mt-1"></div></div><div class="col-md-6"><div class="cb-detail-label">Date and time</div><div id="booking-time" class="cb-detail-value mt-1"></div></div><div class="col-md-6"><div class="cb-detail-label">Total</div><div id="booking-amount" class="cb-detail-value mt-1"></div></div><div class="col-md-6"><div class="cb-detail-label">Payment status</div><div id="payment-status" class="cb-detail-value mt-1">Loading payment status…</div></div></div><div class="d-flex flex-wrap gap-2 mt-4"><a id="pay-link" class="btn btn-primary cb-btn-primary" href="#">Payments booking</a><a id="qr-link" class="btn btn-outline-success cb-btn-outline" href="#"><i class="bi bi-qr-code me-1"></i>View QR code</a><button id="cancel-booking" class="btn btn-outline-danger" hidden>Cancel booking</button></div><div class="form-text mt-3">Payment details are visible only to the booking owner.</div></section></main><script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
+  <title>Booking details | CourtBook</title>
+  <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet">
+</head>
+<body class="cb-app" data-page="customer-detail">
+  <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
+  <main class="cb-page cb-customer-subpage">
+    <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="my-bookings.html"><i class="bi bi-arrow-left me-1"></i>My bookings</a><span aria-hidden="true">/</span><span>Booking details</span></nav>
+    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Booking information</div><h1 class="cb-page-title">Booking details</h1><p class="cb-subtitle">Review your reservation, payment, and entry pass.</p></div><span class="cb-auth-state"><i class="bi bi-shield-lock me-1"></i>Private to your account</span></div>
+    <div id="page-message" class="mb-3" hidden></div>
+    <div id="checked-in-note" class="cb-service-note cb-service-note-success mb-3" role="status" hidden><i class="bi bi-check-circle-fill"></i><div><strong>Check-in recorded</strong><p class="mb-0">The Booking Service has verified your check-in.</p></div></div>
+    <section id="booking-detail-panel" class="cb-card cb-detail-card p-3 p-md-4" hidden aria-labelledby="booking-code">
+      <div class="d-flex flex-wrap justify-content-between gap-3 align-items-start"><div><div class="cb-eyebrow">Booking reference</div><h2 id="booking-code" class="h3 cb-mono mt-1 mb-0"></h2></div><span id="booking-status"></span></div>
+      <hr class="cb-divider my-4">
+      <div class="row g-4">
+        <div class="col-md-6"><div class="cb-detail-label">Court</div><div id="booking-court" class="cb-detail-value mt-1"></div><div id="booking-venue" class="small text-secondary mt-1"></div></div>
+        <div class="col-md-6"><div class="cb-detail-label">Date and time</div><div id="booking-time" class="cb-detail-value mt-1"></div></div>
+        <div class="col-md-6"><div class="cb-detail-label">Booking total</div><div id="booking-amount" class="cb-detail-value cb-detail-price mt-1"></div></div>
+        <div class="col-md-6"><div class="cb-detail-label">Payment</div><div id="payment-status" class="cb-detail-value mt-1" aria-live="polite">Loading payment status...</div></div>
+      </div>
+      <div class="cb-detail-actions mt-4"><a id="pay-link" class="btn btn-primary cb-btn-primary" href="#"><i class="bi bi-credit-card me-2"></i>Continue to payment</a><a id="qr-link" class="btn btn-outline-success cb-btn-outline" href="#"><i class="bi bi-qr-code me-2"></i>View entry QR</a><button id="cancel-booking" class="btn btn-outline-danger" hidden><i class="bi bi-x-circle me-2"></i>Cancel booking</button></div>
+      <p class="cb-policy-note mb-0 mt-3"><i class="bi bi-info-circle me-1"></i>Eligible cancellations are not refunded. The service checks the cancellation window before changing your booking.</p>
+    </section>
+  </main>
+  <script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-api.js"></script><script src="../assets/js/tv3-customer.js"></script>
+</body>
+</html>
