@@ -4,18 +4,40 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
   <title>My account | CourtBook</title>
   <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/tv3.css" rel="stylesheet"><link href="../assets/css/tv1-account.css" rel="stylesheet">
 </head>
-<body class="cb-app" data-page="customer-account">
+<body class="cb-app tv1-account-page" data-page="customer-account">
   <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
-  <main class="cb-page cb-customer-subpage">
-    <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="../customer.html">Home</a><span aria-hidden="true">/</span><span>My account</span></nav>
-    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Your profile</div><h1 class="cb-page-title">My account</h1><p class="cb-subtitle">Sign-in and profile settings are provided by the Auth Service.</p></div><span id="auth-bridge-state" class="cb-integration-status"><i class="bi bi-hourglass-split me-2"></i>Authentication integration pending</span></div>
-    <section class="cb-card cb-discovery-card" aria-labelledby="account-title"><div class="cb-section-heading"><div><div class="cb-eyebrow">Account services</div><h2 id="account-title" class="h5 mb-0">Manage your CourtBook account</h2></div></div>
-      <div class="cb-service-note mt-3" role="status"><i class="bi bi-shield-lock-fill"></i><div><strong>Account screens are not connected yet</strong><p class="mb-0">TV1 owns authentication and profile screens. Booking and payment pages will use the approved Auth adapter when it is available. No sign-in state is fabricated here.</p></div></div>
+  <main class="account-main">
+    <div class="account-page-heading"><div><p class="account-eyebrow">YOUR COURTBOOK</p><h1>Account settings</h1><p>Manage your personal details and account information.</p></div></div>
+    <div id="account-loading" class="account-notice" role="status"><span class="account-spinner"></span>Loading your account…</div>
+    <div id="account-error" class="account-notice account-notice-error" role="alert" hidden></div>
+    <section id="account-signed-out" class="account-signed-out" hidden>
+      <div class="account-empty-icon"><i class="bi bi-person-lock"></i></div><h2>Sign in to view your account</h2><p>Your profile details are available after you sign in.</p><a class="account-primary-button" href="sign-in.html">Sign in</a>
     </section>
-    <footer class="cb-customer-footer"><a class="cb-brand" href="../customer.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a><span>Your session is handled by the Auth Service.</span></footer>
+    <div id="account-profile-view" class="account-layout" hidden>
+      <aside class="account-summary">
+        <div class="account-avatar"><i class="bi bi-person-fill"></i></div>
+        <h2 id="profile-summary-name">CourtBook member</h2>
+        <p id="profile-email" class="account-email"></p>
+        <span class="account-role"><i class="bi bi-patch-check-fill"></i><span id="profile-role">Customer account</span></span>
+        <div class="account-summary-divider"></div>
+        <div class="account-summary-item"><span>Account status</span><strong id="profile-status">—</strong></div>
+        <div class="account-summary-item"><span>Email verification</span><strong id="profile-verified">—</strong></div>
+        <div class="account-summary-item"><span>Member since</span><strong id="profile-created">—</strong></div>
+        <button id="account-signout" class="account-signout" type="button"><i class="bi bi-box-arrow-right"></i> Sign out</button>
+      </aside>
+      <section class="account-details-panel" aria-labelledby="profile-title">
+        <div class="account-panel-heading"><div><p class="account-eyebrow">PERSONAL INFORMATION</p><h2 id="profile-title">Your profile</h2><p>Keep your contact details up to date.</p></div><span class="account-edit-icon"><i class="bi bi-person-lines-fill"></i></span></div>
+        <form id="account-profile-form" class="account-profile-form">
+          <label for="profile-name">Full name</label><input id="profile-name" type="text" maxlength="120" autocomplete="name" required>
+          <label for="profile-phone">Phone number <span>Optional</span></label><input id="profile-phone" type="tel" maxlength="12" autocomplete="tel" inputmode="tel" pattern="(?:0|\+84)(?:3[2-9]|5[25689]|70|75|7[6-9]|8[1-9]|9[0-9])[0-9]{7}" title="Enter a valid Vietnamese mobile number, such as 0912345678 or +84912345678.">
+          <div id="account-message" class="account-form-message" role="status" hidden></div>
+          <button class="account-primary-button" type="submit"><i class="bi bi-check2"></i> Save changes</button>
+        </form>
+      </section>
+    </div>
   </main>
-  <script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv3-account.js"></script>
+  <script src="../assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="../assets/js/tv3-navigation.js"></script><script src="../assets/js/tv1-auth.js"></script><script src="../assets/js/tv1-account.js"></script>
 </body>
 </html>

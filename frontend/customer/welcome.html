@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f8f5">
+  <title>CourtBook | Find your court</title>
+  <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/css/tv1-welcome.css" rel="stylesheet">
+</head>
+<body class="cb-app cb-welcome-page">
+  <header class="cb-welcome-header">
+    <a class="cb-brand" href="welcome.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a>
+    <nav id="welcome-nav" aria-label="Main navigation">
+      <a class="cb-welcome-nav-link" href="sign-in.html">Sign in</a>
+      <a class="cb-welcome-nav-register" href="sign-in.html?mode=register">Register</a>
+    </nav>
+  </header>
+  <main class="cb-welcome-main">
+    <section class="cb-welcome-hero" aria-labelledby="welcome-title">
+      <div class="cb-welcome-copy">
+        <span class="cb-welcome-kicker"><i class="bi bi-stars"></i> Make time for your game</span>
+        <h1 id="welcome-title">Your next game<br>starts here.</h1>
+        <p>Find a court, pick a time, and get back to playing.</p>
+        <div class="cb-welcome-actions"><a class="cb-welcome-primary" data-guest-link href="sign-in.html?mode=register">Create account</a><a class="cb-welcome-secondary" data-guest-link href="sign-in.html">Sign in</a><a class="cb-welcome-primary" data-authenticated-link href="find-courts.html" hidden>Explore courts <i class="bi bi-arrow-up-right"></i></a></div>
+      </div>
+      <div class="cb-welcome-hero-art"><img src="../assets/img/Badminton-rafiki.png" alt="Players enjoying a badminton game"></div>
+      <span class="cb-welcome-orbit" aria-hidden="true"></span>
+    </section>
+    <section class="cb-welcome-how" aria-labelledby="how-title">
+      <div class="cb-welcome-section-heading"><span class="cb-welcome-kicker">CourtBook, made simple</span><h2 id="how-title">More playing. Less planning.</h2></div>
+      <div class="cb-welcome-cards">
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="../assets/img/Badminton-rafiki.png" alt="" loading="lazy"></div><span class="cb-welcome-number">01</span><h3>Find your court</h3><p>Browse places to play near you.</p></article>
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="../assets/img/Soccer-rafiki.png" alt="" loading="lazy"></div><span class="cb-welcome-number">02</span><h3>Choose a time</h3><p>See the schedule and pick a slot.</p></article>
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="../assets/img/Basketball-cuate.png" alt="" loading="lazy"></div><span class="cb-welcome-number">03</span><h3>Show up and play</h3><p>Your booking and check-in QR stay together.</p></article>
+      </div>
+    </section>
+    <section class="cb-welcome-bottom" data-authenticated-only hidden><div><span class="cb-welcome-kicker">Ready when you are</span><h2>Let’s get you on court.</h2></div><a class="cb-welcome-primary" href="find-courts.html">Find a court <i class="bi bi-arrow-right"></i></a></section>
+  </main>
+  <footer class="cb-welcome-footer"><a class="cb-brand" href="welcome.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a><span>Play more. Plan less.</span></footer>
+  <script src="../assets/js/tv1-auth.js"></script><script src="../assets/js/tv1-welcome.js"></script>
+</body>
+</html>

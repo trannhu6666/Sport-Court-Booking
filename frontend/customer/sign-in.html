@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f8f5">
+  <title>Sign in | CourtBook</title>
+  <link href="../assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="../assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="../assets/css/theme.css" rel="stylesheet"><link href="../assets/css/components.css" rel="stylesheet"><link href="../assets/css/layouts.css" rel="stylesheet"><link href="../assets/css/tv1-auth.css" rel="stylesheet">
+</head>
+<body class="cb-app cb-auth-page" data-page="customer-account">
+  <main class="cb-auth-landing">
+    <a class="cb-brand cb-auth-brand" href="welcome.html" aria-label="CourtBook home"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a>
+    <section id="auth-panel" class="cb-auth-card" aria-labelledby="auth-form-title">
+      <div class="cb-auth-image"><img src="../assets/img/Badminton-rafiki.png" alt="Illustration of people playing badminton"></div>
+      <div class="cb-auth-tabs" role="tablist" aria-label="Account access">
+        <button class="is-active" type="button" role="tab" aria-selected="true" data-auth-mode="login">Sign in</button>
+        <button type="button" role="tab" aria-selected="false" data-auth-mode="register">Create account</button>
+      </div>
+      <div id="auth-bridge-state" hidden></div>
+      <div id="auth-message" class="alert alert-info cb-auth-message" role="status" aria-live="polite" hidden></div>
+      <div id="auth-forms">
+        <header class="cb-auth-heading"><h1 id="auth-form-title">Welcome back</h1><p id="auth-form-subtitle">Sign in to continue.</p></header>
+        <form id="login-form" class="cb-auth-form" novalidate>
+          <label class="form-label" for="login-email">Email</label><input class="form-control" id="login-email" type="email" autocomplete="username" placeholder="you@example.com" required>
+          <label class="form-label" for="login-password">Password</label>
+          <div class="cb-password-wrap"><input class="form-control" id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" required><button class="cb-password-toggle" type="button" data-password-toggle="login-password" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
+          <button class="btn cb-auth-submit" type="submit">Sign in</button>
+        </form>
+        <form id="register-form" class="cb-auth-form" novalidate hidden>
+          <label class="form-label" for="register-name">Name</label><input class="form-control" id="register-name" autocomplete="name" placeholder="Your name" maxlength="120" required>
+          <label class="form-label" for="register-email">Email</label><input class="form-control" id="register-email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <label class="form-label" for="register-password">Password</label>
+          <div class="cb-password-wrap"><input class="form-control" id="register-password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required><button class="cb-password-toggle" type="button" data-password-toggle="register-password" aria-label="Show password"><i class="bi bi-eye"></i></button></div>
+          <button class="btn cb-auth-submit" type="submit">Create account</button>
+        </form>
+        <div id="google-auth-options">
+          <div class="cb-auth-divider"><span>or</span></div>
+          <div id="google-signin" class="cb-google-signin"></div>
+        </div>
+      </div>
+      <form id="profile-form" class="cb-profile-form" hidden>
+        <header class="cb-auth-heading"><div class="cb-profile-avatar"><i class="bi bi-person-fill"></i></div><h1>Your account</h1><p id="profile-email" class="cb-profile-email"></p></header>
+        <div class="cb-profile-role"><i class="bi bi-patch-check-fill"></i><span id="profile-role">Customer</span></div>
+        <dl class="cb-profile-details">
+          <div><dt>Account status</dt><dd id="profile-status">—</dd></div>
+          <div><dt>Email</dt><dd id="profile-verified">—</dd></div>
+          <div><dt>Member since</dt><dd id="profile-created">—</dd></div>
+        </dl>
+        <label class="form-label" for="profile-name">Name</label><input class="form-control" id="profile-name" maxlength="120" autocomplete="name" required>
+        <label class="form-label" for="profile-phone">Phone <span class="cb-optional">Optional</span></label><input class="form-control" id="profile-phone" type="tel" maxlength="12" autocomplete="tel" inputmode="tel" pattern="(?:0|\+84)(?:3[2-9]|5[25689]|70|75|7[6-9]|8[1-9]|9[0-9])[0-9]{7}" title="Enter a valid Vietnamese mobile number, such as 0912345678 or +84912345678." placeholder="0912345678 or +84912345678">
+        <button class="btn cb-auth-submit" type="submit">Save changes</button>
+        <button id="signout-button" class="cb-signout-button" type="button">Sign out</button>
+      </form>
+    </section>
+    <a class="cb-auth-home" href="welcome.html"><i class="bi bi-arrow-left"></i> Back to CourtBook</a>
+  </main>
+  <script src="../assets/js/tv1-auth.js"></script>
+</body>
+</html>
