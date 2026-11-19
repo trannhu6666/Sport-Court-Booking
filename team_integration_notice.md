@@ -66,6 +66,6 @@ Hai bạn kéo code về và làm theo checklist bên dưới để ghép phần
 
 ---
 
-## 4. Tiến độ tiếp theo của TV2 (Như)
+## 4. Tiến độ tiếp theo
 
 - Sau khi cả hai bạn ghép backend xong, cả nhóm sẽ chạy `docker compose up -d --build` để kiểm thử tích hợp toàn bộ luồng End-to-End.
