@@ -106,14 +106,28 @@
 
   async function detail() {
     const message = document.querySelector("#page-message");
+    const panel = document.querySelector("#booking-detail-panel");
+    const loading = document.querySelector("#booking-detail-loading");
+    const retry = document.querySelector("#retry-booking-detail");
     const id = params.get("id");
-    if (!id) return api.showMessage(message, "Booking ID is missing from the link.", "warning");
+    if (!id) {
+      if (loading) loading.hidden = true;
+      api.showMessage(message, "Booking ID is missing from the link.", "warning");
+      if (retry) retry.hidden = true;
+      return;
+    }
+    if (loading) loading.hidden = false;
+    if (retry) retry.hidden = true;
+    api.hideMessage(message);
     try {
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
       setBookingDetails(booking);
-      const panel = document.querySelector("#booking-detail-panel");
       if (panel) panel.hidden = false;
-    } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+    } catch (error) {
+      if (panel) panel.hidden = true;
+      api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+      if (retry) retry.hidden = false;
+    } finally { if (loading) loading.hidden = true; }
   }
 
   async function cancel() {
@@ -159,6 +173,12 @@
     const courtSelectionNotice = document.querySelector("#court-selection-notice");
     const method = document.querySelector("#payment-method");
     const countdown = document.querySelector("#hold-countdown");
+    const checkoutLoading = document.querySelector("#checkout-loading");
+    const checkoutLoadingText = document.querySelector("#checkout-loading-text");
+    const retryCheckout = document.querySelector("#retry-checkout");
+    let paymentStartInFlight = false;
+    let mockSubmissionInFlight = false;
+    let vnpayRetryInFlight = false;
 
     // VNPay redirects back with signed query parameters. They are a navigation
     // hint only; only Payment Service can report the durable payment outcome.
@@ -175,6 +195,8 @@
     }
 
     async function loadBooking() {
+      if (checkoutLoadingText) checkoutLoadingText.textContent = "Loading booking information…";
+      if (checkoutLoading) checkoutLoading.hidden = false;
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
       bookingStatus = booking.status;
       api.text(document.querySelector("#booking-code"), booking.booking_code);
@@ -187,6 +209,7 @@
       renderStatus(document.querySelector("#booking-state"), booking.status);
       if (bookingPanel) bookingPanel.hidden = false;
       if (paymentOptionsPanel) paymentOptionsPanel.hidden = false;
+      if (checkoutLoading) checkoutLoading.hidden = true;
       if (courtSelectionNotice) courtSelectionNotice.hidden = true;
       slotForm.hidden = true;
       payButton.hidden = booking.status !== "PENDING_PAYMENT" || Boolean(paymentId);
@@ -241,6 +264,8 @@
     });
 
     async function loadPayment() {
+      if (checkoutLoadingText) checkoutLoadingText.textContent = "Loading payment information…";
+      if (checkoutLoading) checkoutLoading.hidden = false;
       payment = paymentId
         ? await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}`)
         : await api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(bookingId)}`);
@@ -254,6 +279,7 @@
       api.text(document.querySelector("#payment-code"), payment.payment_code);
       renderStatus(document.querySelector("#payment-state"), payment.status);
       document.querySelector("#payment-panel").hidden = false;
+      if (checkoutLoading) checkoutLoading.hidden = true;
       simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       payButton.hidden = true;
       if (payment.status === "SUCCESS") {
@@ -267,8 +293,8 @@
         } catch (_) { api.showMessage(message, "Payment succeeded, but booking status is not yet available.", "warning"); }
       } else if (payment.status === "FAILED") {
         api.showMessage(message, "Payment failed. Booking status is checked separately.", "danger");
-      } else if (returnedFromVnpay) {
-        api.showMessage(message, "Payment is processing. Checking for an update…", "info");
+      } else if (payment.status === "PENDING") {
+        api.showMessage(message, "Payment is processing. The booking will update after the payment result is verified.", "info");
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
@@ -277,40 +303,70 @@
       }
     }
 
-    if (bookingId) {
-      try { await loadBooking(); }
-      catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
-    } else {
-      slotForm.hidden = !slotInput.value;
-      courtSelectionNotice.hidden = Boolean(slotInput.value);
-      paymentOptionsPanel.hidden = true;
-      payButton.hidden = true;
-      method.disabled = true;
-      simulateButton.hidden = true;
-    }
-
-    if (paymentId) {
-      try { await loadPayment(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
-    } else if (bookingId) {
-      for (let attempt = 0; attempt < (returnedFromVnpay ? 5 : 1); attempt += 1) {
-        try {
+    async function loadCheckout() {
+      if (checkoutLoading) checkoutLoading.hidden = false;
+      if (retryCheckout) retryCheckout.hidden = true;
+      api.hideMessage(message);
+      if (!bookingId && paymentId) {
+        if (checkoutLoadingText) checkoutLoadingText.textContent = "Loading payment information…";
+        const foundPayment = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}`);
+        bookingId = String(foundPayment.booking_id);
+      }
+      if (bookingId) {
+        await loadBooking();
+        if (paymentId) {
           await loadPayment();
-          if (!returnedFromVnpay || payment.status !== "PENDING" || attempt === 4) break;
-        }
-        catch (error) {
-          if (error.status !== 404 || attempt === (returnedFromVnpay ? 4 : 0)) {
-            if (error.status !== 404 || returnedFromVnpay) api.showMessage(message, error.status === 404 ? "Payment status is not available yet. Please try again shortly." : api.apiError(error), "warning");
-            break;
+        } else {
+          if (checkoutLoadingText) checkoutLoadingText.textContent = "Loading payment information…";
+          for (let attempt = 0; attempt < (returnedFromVnpay ? 5 : 1); attempt += 1) {
+            try {
+              await loadPayment();
+              if (!returnedFromVnpay || payment.status !== "PENDING" || attempt === 4) break;
+            } catch (error) {
+              if (error.status === 404 && !returnedFromVnpay) {
+                if (checkoutLoading) checkoutLoading.hidden = true;
+                break;
+              }
+              if (error.status !== 404 || attempt === (returnedFromVnpay ? 4 : 0)) {
+                if (checkoutLoading) checkoutLoading.hidden = true;
+                if (error.status !== 404 || returnedFromVnpay) {
+                  api.showMessage(message, error.status === 404 ? "Payment status is not available yet. Please try again shortly." : api.apiError(error), error.status === 503 ? "warning" : "danger");
+                  if (retryCheckout) retryCheckout.hidden = false;
+                }
+                break;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+              continue;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1500));
           }
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          continue;
         }
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+      } else if (checkoutLoading) {
+        checkoutLoading.hidden = true;
+        slotForm.hidden = !slotInput.value;
+        courtSelectionNotice.hidden = Boolean(slotInput.value);
+        paymentOptionsPanel.hidden = true;
+        payButton.hidden = true;
+        method.disabled = true;
+        simulateButton.hidden = true;
       }
     }
 
+    try { await loadCheckout(); }
+    catch (error) {
+      if (bookingStatus == null) {
+        if (bookingPanel) bookingPanel.hidden = true;
+        if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
+      }
+      if (checkoutLoading) checkoutLoading.hidden = true;
+      api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+      if (retryCheckout) retryCheckout.hidden = false;
+    }
+
     payButton.addEventListener("click", async () => {
+      if (paymentStartInFlight || payButton.disabled) return;
       if (!bookingId) return api.showMessage(message, "Create a valid booking before starting payment.", "warning");
+      paymentStartInFlight = true;
       api.withBusy(payButton, true, "Starting payment…");
       try {
         if (!paymentId) {
@@ -329,10 +385,12 @@
         await loadPayment();
         simulateButton.hidden = false;
       } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
-      finally { api.withBusy(payButton, false); }
+      finally { paymentStartInFlight = false; api.withBusy(payButton, false); }
     });
 
     simulateButton.addEventListener("click", async () => {
+      if (mockSubmissionInFlight || simulateButton.disabled) return;
+      mockSubmissionInFlight = true;
       const result = document.querySelector("#mock-result").value;
       mockAttemptKey = mockAttemptKey || api.idempotencyKey();
       api.withBusy(simulateButton, true, "Submitting result…");
@@ -347,17 +405,30 @@
           api.showMessage(message, "Mock payment failed. You can retry while the booking hold is active.", "warning");
         }
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
-      finally { api.withBusy(simulateButton, false); }
+      finally { mockSubmissionInFlight = false; api.withBusy(simulateButton, false); }
     });
 
     retryVnpay?.addEventListener("click", async () => {
+      if (vnpayRetryInFlight || retryVnpay.disabled) return;
+      vnpayRetryInFlight = true;
       vnpayAttemptKey = vnpayAttemptKey || api.idempotencyKey();
       api.withBusy(retryVnpay, true, "Creating a new attempt…");
       try {
         const result = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/vnpay/create-url`, { method: "POST", headers: { "Idempotency-Key": vnpayAttemptKey } });
         location.assign(result.payment_url);
       } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
-      finally { api.withBusy(retryVnpay, false); }
+      finally { vnpayRetryInFlight = false; api.withBusy(retryVnpay, false); }
+    });
+
+    retryCheckout?.addEventListener("click", async () => {
+      if (retryCheckout.disabled) return;
+      api.withBusy(retryCheckout, true, "Retrying…");
+      try { await loadCheckout(); }
+      catch (error) {
+        if (checkoutLoading) checkoutLoading.hidden = true;
+        api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+        if (retryCheckout) retryCheckout.hidden = false;
+      } finally { api.withBusy(retryCheckout, false); }
     });
   }
 
@@ -411,7 +482,11 @@
   }
 
   if (page === "customer-history") history();
-  if (page === "customer-detail") { detail(); document.querySelector("#cancel-booking")?.addEventListener("click", cancel); }
+  if (page === "customer-detail") {
+    detail();
+    document.querySelector("#cancel-booking")?.addEventListener("click", cancel);
+    document.querySelector("#retry-booking-detail")?.addEventListener("click", detail);
+  }
   if (page === "customer-payment") paymentPage();
   if (page === "customer-qr") qrPage();
   if (page === "customer-checkin-success") checkinSuccess();
