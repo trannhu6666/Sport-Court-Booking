@@ -26,6 +26,8 @@ python -m http.server 5500 --directory frontend
 
 Open `http://localhost:5500/customer.html`, `customer/find-courts.html`, `customer/my-bookings.html`, `customer/account.html`, `owner.html`, or `admin.html`. Management requires an actual Auth Service sign-in and role claim; no preview identity is included.
 
+The command above serves static pages only. API-enabled pages use same-origin `/api/v1/...` paths and must be served by the Nginx Gateway to reach backend services; the standalone Python server does not proxy API requests.
+
 ## Customer page handoff contracts
 
 - Shared navigation is rendered by `assets/js/tv3-navigation.js`; page paths are ordinary static HTML routes and remain usable without a build step.
@@ -45,7 +47,9 @@ Open `http://localhost:5500/customer.html`, `customer/find-courts.html`, `custom
 
 ## Service routing and current limits
 
-Local development defaults are Auth `8000`, Booking `8001`, Payment `8002`, and provisional Court `8003`, configured in `management/assets/js/config.js`. TV1 still needs to confirm Auth routes/JWT handoff, and TV2 still needs to confirm Court routes and ownership behavior. Booking and Payment requests use API Contract v2. Cross-service browser access also requires an approved gateway or service CORS configuration.
+All frontend API clients use relative `/api/v1/...` paths through the current origin. The Nginx Gateway routes Auth (`auth`, `users`, `admin/users`, `admin/owners`), Court (sports, venues, courts, reviews and their configured owner/admin routes), Booking (bookings, owner bookings/check-ins/revenue and admin bookings/check-ins), and Payment (payments and admin payments). The gateway preserves the `/api/v1/...` prefix.
+
+The current Nginx routing has no upstream location for `/api/v1/time-slots` or `/api/v1/admin/catalogue/summary`, although the Management UI requests both. Those calls remain unavailable through the Gateway until TV2 confirms and adds the agreed routes; this frontend does not substitute another endpoint. Live Gateway behavior has not been verified here.
 
 TV3 owner booking, check-in, revenue and Admin booking/audit pages render real API responses and show empty/error states when unavailable. Venue ownership is always checked server-side. Do not paste tokens into the page or treat a VNPay Return URL as payment confirmation. The customer booking form only accepts `slot_id` through the documented slot handoff; a real Court selection flow is still needed before booking creation can start.
 

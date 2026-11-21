@@ -1,8 +1,8 @@
 (function () {
   "use strict";
 
-  const defaults = { bookingBaseUrl: "http://localhost:8001", paymentBaseUrl: "http://localhost:8002" };
-  const config = Object.assign({}, defaults, window.TV3_CONFIG || {});
+  // All browser API traffic stays on the current origin and is routed by Nginx.
+  const config = { gatewayBasePath: "" };
 
   async function getAccessToken() {
     const auth = window.TV1_AUTH;
@@ -16,13 +16,12 @@
 
   async function request(service, path, options) {
     const opts = options || {};
-    const base = service === "payment" ? config.paymentBaseUrl : config.bookingBaseUrl;
     const headers = new Headers(opts.headers || {});
     headers.set("Authorization", `Bearer ${await getAccessToken()}`);
     if (opts.body !== undefined) headers.set("Content-Type", "application/json");
     let response;
     try {
-      response = await fetch(`${base.replace(/\/$/, "")}${path}`, Object.assign({}, opts, { headers }));
+      response = await fetch(`${config.gatewayBasePath}${path}`, Object.assign({}, opts, { headers }));
     } catch (_) {
       throw new Error(`We couldn't reach the ${service === "payment" ? "payment" : "booking"} service. Please try again later.`);
     }

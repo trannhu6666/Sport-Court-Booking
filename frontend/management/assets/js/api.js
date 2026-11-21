@@ -2,10 +2,7 @@
   "use strict";
 
   var config = window.ManagementConfig || {};
-  var baseUrl = String(config.apiBaseUrl || "http://localhost:8000").replace(/\/+$/, "");
-  var bookingBaseUrl = String(config.bookingBaseUrl || "http://localhost:8001").replace(/\/+$/, "");
-  var paymentBaseUrl = String(config.paymentBaseUrl || "http://localhost:8002").replace(/\/+$/, "");
-  var courtBaseUrl = String(config.courtBaseUrl || "http://localhost:8003").replace(/\/+$/, "");
+  var gatewayBasePath = String(config.gatewayBasePath || "").replace(/\/+$/, "");
   var tokenKey = "managementAccessToken";
 
   function readToken() {
@@ -51,12 +48,7 @@
       headers["Content-Type"] = "application/json";
       requestOptions.body = JSON.stringify(settings.body);
     }
-    var targetBase = /^\/api\/v1\/(?:sports|venues|courts|time-slots|admin\/catalogue\/summary)/.test(path)
-      ? courtBaseUrl
-      : (/^\/api\/v1\/(?:owner\/(?:bookings|check-ins|revenue)|admin\/(?:bookings|check-ins)|bookings\/)/.test(path)
-      ? bookingBaseUrl
-      : (/^\/api\/v1\/(?:payments|admin\/payments)/.test(path) ? paymentBaseUrl : baseUrl));
-    return window.fetch(targetBase + path, requestOptions).then(function (response) {
+    return window.fetch(gatewayBasePath + path, requestOptions).then(function (response) {
       if (response.status === 204) return null;
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
@@ -74,10 +66,7 @@
   }
 
   window.CourtApi = {
-    baseUrl: baseUrl,
-    bookingBaseUrl: bookingBaseUrl,
-    paymentBaseUrl: paymentBaseUrl,
-    courtBaseUrl: courtBaseUrl,
+    gatewayBasePath: gatewayBasePath,
     ApiError: ApiError,
     get: function (path) { return request(path); },
     post: function (path, body, authenticated) { return request(path, { method: "POST", body: body, auth: authenticated !== false }); },
