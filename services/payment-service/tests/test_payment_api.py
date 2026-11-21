@@ -69,6 +69,68 @@ def test_success_persists_before_booking_unavailable_and_is_retryable(client, mo
     assert retry.status_code == 200 and retry.json()["notification_status"] == "SENT"
 
 
+def test_checked_in_booking_acknowledgement_marks_outbox_sent_and_retry_is_noop(client, monkeypatch):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    calls = []
+
+    def checked_in(*args, **kwargs):
+        calls.append(1)
+        return httpx.Response(200, json={"status": "CHECKED_IN"}, request=httpx.Request("POST", "http://booking"))
+
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(app.api.httpx, "post", checked_in)
+    response = api.post(f"/api/v1/payments/{payment_id}/simulate", headers={"Idempotency-Key": "checked-in-success"}, json={"result": "SUCCESS"})
+
+    assert response.status_code == 200
+    assert response.json()["notification_status"] == "SENT"
+    retry = api.post(f"/internal/payments/{payment_id}/notify-booking")
+    assert retry.status_code == 200
+    assert retry.json()["notification_status"] == "SENT" and retry.json()["attempts"] == 1
+    assert len(calls) == 1
+    with factory() as db:
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "SENT" and notification.last_error is None
+
+
+@pytest.mark.parametrize("booking_status", ["CANCELLED", "EXPIRED"])
+def test_terminal_unconfirmed_booking_response_stays_retryable_pending(client, monkeypatch, booking_status):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(app.api.httpx, "post", lambda *a, **k: httpx.Response(200, json={"status": booking_status}, request=httpx.Request("POST", "http://booking")))
+
+    response = api.post(f"/api/v1/payments/{payment_id}/simulate", headers={"Idempotency-Key": f"{booking_status.lower()}-success"}, json={"result": "SUCCESS"})
+    assert response.status_code == 200 and response.json()["notification_status"] == "PENDING"
+    with factory() as db:
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "PENDING"
+        assert booking_status.lower() in notification.last_error
+
+
+def test_booking_http_error_keeps_outbox_pending_and_retryable(client, monkeypatch):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(app.api.httpx, "post", lambda *a, **k: httpx.Response(503, request=httpx.Request("POST", "http://booking")))
+
+    response = api.post(f"/api/v1/payments/{payment_id}/simulate", headers={"Idempotency-Key": "http-error-success"}, json={"result": "SUCCESS"})
+    assert response.status_code == 200 and response.json()["notification_status"] == "PENDING"
+    retry = api.post(f"/internal/payments/{payment_id}/notify-booking")
+    assert retry.status_code == 200 and retry.json()["notification_status"] == "PENDING"
+    assert retry.json()["attempts"] == 2
+    with factory() as db:
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "PENDING"
+        assert notification.last_error == "Booking Service notification failed"
+
+
 def test_success_amount_mismatch_is_rejected(client):
     api, booking, _, _ = client
     payment_id = initiate(client).json()["payment"]["id"]

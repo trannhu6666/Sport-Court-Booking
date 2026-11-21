@@ -72,9 +72,12 @@ def _notify_booking(payment: Payment, notification: PaymentNotification, db: Ses
         if booking_result.get("status") == "CONFIRMATION_PENDING":
             notification.status = "PENDING"
             notification.last_error = "Court confirmation is still pending"
-        elif booking_result.get("status") == "CONFIRMED":
+        elif booking_result.get("status") in {"CONFIRMED", "CHECKED_IN"}:
             notification.status = "SENT"
             notification.last_error = None
+        elif booking_result.get("status") in {"CANCELLED", "EXPIRED"}:
+            notification.status = "PENDING"
+            notification.last_error = f"Booking is {booking_result['status'].lower()}; confirmation was not acknowledged"
         else:
             notification.status = "PENDING"
             notification.last_error = "Booking Service returned an unexpected result"
