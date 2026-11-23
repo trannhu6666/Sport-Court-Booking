@@ -1,30 +1,42 @@
 (function (root) {
   "use strict";
-  var config = Object.assign({ apiBaseUrl: "http://localhost:8000", googleClientId: "" }, root.TV1_CONFIG || {});
-  var tokenKey = "tv1AccessToken";
-  var expiryKey = "tv1AccessTokenExpiresAt";
+  var config = Object.assign({ apiBaseUrl: "", googleClientId: "" }, root.TV1_CONFIG || {});
+  var tokenKey = "access_token";
+  var expiryKey = "access_token_expires_at";
+  var roleKey = "user_role";
+  var userKey = "user_info";
   var sessionExpired = false;
   var sessionDurationMs = 30 * 60 * 1000;
   function token() {
     try {
-      var value = root.sessionStorage.getItem(tokenKey) || "";
+      var value = root.localStorage.getItem(tokenKey) || "";
       if (!value) return "";
-      var expiresAt = Number(root.sessionStorage.getItem(expiryKey) || 0);
+      var expiresAt = Number(root.localStorage.getItem(expiryKey) || 0);
       if (!expiresAt || Date.now() >= expiresAt) {
-        root.sessionStorage.removeItem(tokenKey);
-        root.sessionStorage.removeItem(expiryKey);
+        clearToken();
         sessionExpired = true;
         return "";
       }
       return value;
     } catch (_) { return ""; }
   }
-  function setToken(value) {
-    root.sessionStorage.setItem(tokenKey, value);
-    root.sessionStorage.setItem(expiryKey, String(Date.now() + sessionDurationMs));
+  function setToken(value, user, expiresIn) {
+    root.localStorage.setItem(tokenKey, value);
+    var serverLifetime = Number(expiresIn) > 0 ? Number(expiresIn) * 1000 : sessionDurationMs;
+    root.localStorage.setItem(expiryKey, String(Date.now() + Math.min(sessionDurationMs, serverLifetime)));
+    if (user) {
+      root.localStorage.setItem(roleKey, String(user.role || ""));
+      root.localStorage.setItem(userKey, JSON.stringify(user));
+    }
     sessionExpired = false;
   }
-  function clearToken() { try { root.sessionStorage.removeItem(tokenKey); root.sessionStorage.removeItem(expiryKey); } catch (_) {} sessionExpired = false; }
+  function saveUser(user) {
+    try {
+      root.localStorage.setItem(roleKey, String(user.role || ""));
+      root.localStorage.setItem(userKey, JSON.stringify(user));
+    } catch (_) {}
+  }
+  function clearToken() { try { root.localStorage.removeItem(tokenKey); root.localStorage.removeItem(expiryKey); root.localStorage.removeItem(roleKey); root.localStorage.removeItem(userKey); } catch (_) {} sessionExpired = false; }
   function request(path, options) {
     var settings = options || {}, headers = { Accept: "application/json" };
     if (settings.body !== undefined) headers["Content-Type"] = "application/json";
@@ -42,15 +54,15 @@
     if (!result || !result.access_token) throw new Error("Auth Service did not return an access token.");
     var role = String(result.user && result.user.role || "").toUpperCase();
     if (role !== "CUSTOMER") throw new Error("This Customer website is available to CUSTOMER accounts only. Please sign in through the Management Web.");
-    setToken(result.access_token);
+    setToken(result.access_token, result.user, result.expires_in);
     continueAfterSignIn();
   }
   var bridge = {
     getAccessToken: function () { var value = token(); if (!value) throw new Error("Sign in to continue."); return value; },
     hasAccessToken: function () { return Boolean(token()); },
     hasExpiredSession: function () { return sessionExpired; },
-    getCurrentUser: function () { return token() ? request("/api/v1/users/me").catch(function (error) { if (error.status === 401) clearToken(); throw error; }) : Promise.resolve(null); },
-    updateCurrentUser: function (user) { return request("/api/v1/users/me", { method: "PATCH", body: user }); },
+    getCurrentUser: function () { return token() ? request("/api/v1/users/me").then(function (user) { saveUser(user); return user; }).catch(function (error) { if (error.status === 401) clearToken(); throw error; }) : Promise.resolve(null); },
+    updateCurrentUser: function (user) { return request("/api/v1/users/me", { method: "PATCH", body: user }).then(function (updated) { saveUser(updated); return updated; }); },
     clearSession: clearToken
   };
   root.TV1_AUTH = bridge;

@@ -2,23 +2,44 @@
   "use strict";
 
   var config = window.ManagementConfig || {};
-  var baseUrl = String(config.apiBaseUrl || "http://localhost:8000").replace(/\/+$/, "");
-  var bookingBaseUrl = String(config.bookingBaseUrl || "http://localhost:8001").replace(/\/+$/, "");
-  var paymentBaseUrl = String(config.paymentBaseUrl || "http://localhost:8002").replace(/\/+$/, "");
-  var courtBaseUrl = String(config.courtBaseUrl || "http://localhost:8003").replace(/\/+$/, "");
-  var tokenKey = "managementAccessToken";
+  var baseUrl = String(config.apiBaseUrl || "").replace(/\/+$/, "");
+  var bookingBaseUrl = String(config.bookingBaseUrl || "").replace(/\/+$/, "");
+  var paymentBaseUrl = String(config.paymentBaseUrl || "").replace(/\/+$/, "");
+  var courtBaseUrl = String(config.courtBaseUrl || "").replace(/\/+$/, "");
+  var tokenKey = "access_token";
+  var expiryKey = "access_token_expires_at";
+  var roleKey = "user_role";
+  var userKey = "user_info";
+  var clientSessionMs = 30 * 60 * 1000;
 
   function readToken() {
-    try { return window.sessionStorage.getItem(tokenKey) || ""; }
+    try {
+      var token = window.localStorage.getItem(tokenKey) || "";
+      var expiresAt = Number(window.localStorage.getItem(expiryKey) || 0);
+      if (token && (!expiresAt || Date.now() >= expiresAt)) {
+        clearToken();
+        return "";
+      }
+      return token;
+    }
     catch (error) { return ""; }
   }
 
-  function setToken(token) {
-    window.sessionStorage.setItem(tokenKey, token);
+  function setToken(token, user, expiresIn) {
+    window.localStorage.setItem(tokenKey, token);
+    var serverLifetime = Number(expiresIn) > 0 ? Number(expiresIn) * 1000 : clientSessionMs;
+    window.localStorage.setItem(expiryKey, String(Date.now() + Math.min(clientSessionMs, serverLifetime)));
+    if (user) {
+      window.localStorage.setItem(roleKey, String(user.role || ""));
+      window.localStorage.setItem(userKey, JSON.stringify(user));
+    }
   }
 
   function clearToken() {
-    window.sessionStorage.removeItem(tokenKey);
+    window.localStorage.removeItem(tokenKey);
+    window.localStorage.removeItem(expiryKey);
+    window.localStorage.removeItem(roleKey);
+    window.localStorage.removeItem(userKey);
   }
 
   function errorMessage(detail, fallback) {

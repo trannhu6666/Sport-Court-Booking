@@ -4,24 +4,14 @@
 
 ## Service
 
-- Direct local base URL: `http://localhost:8000`
+- Direct local base URL: `http://localhost:8001`
 - Health: `GET /health`
 - OpenAPI UI: `GET /docs`; schema: `GET /openapi.json`
-- Database: Auth Service's own SQLite database; no cross-service foreign keys.
+- Database: Auth Service's own MySQL 8.0 database, `auth_db`; no cross-service foreign keys.
 - All requests and responses use JSON unless noted.
 - Protected endpoints use `Authorization: Bearer <access_token>`.
 
-## Local test accounts
-
-These accounts exist in the local Auth database. The shared development password is `Password123`.
-
-| Role | Email | Password | Sign-in site |
-|---|---|---|---|
-| `CUSTOMER` | `customer@courtbook.com` | `Password123` | Customer Web |
-| `OWNER` | `owner@courtbook.com` | `Password123` | Management Web |
-| `ADMIN` | `admin@courtbook.com` | `Password123` | Management Web |
-
-For local development only. Do not use these credentials in a deployed environment. Recreating `database/auth/auth.sqlite3` removes these accounts.
+There are no built-in test accounts. Set `AUTH_SEED_ADMIN_EMAIL` and `AUTH_SEED_ADMIN_PASSWORD` in the service environment to create an initial Admin account. Public registration creates `CUSTOMER` accounts; an Admin can promote an account to `OWNER`.
 
 ## Roles and JWT
 
@@ -33,6 +23,7 @@ JWT uses `HS256`. Claims:
 {
   "sub": "42",
   "role": "CUSTOMER",
+  "full_name": "CourtBook Customer",
   "email": "customer@courtbook.com",
   "iat": 1730000000,
   "exp": 1730003600,
@@ -151,6 +142,10 @@ When Google is not configured, `google_enabled` is `false` and `google_client_id
 
 **200:** array of public user objects. **401:** invalid token. **403:** caller is not `ADMIN`. **422:** invalid query parameters; `limit` range is 1–100.
 
+### Admin: List Owners
+
+`GET /api/v1/admin/owners?offset=0&limit=50&is_active=true&q=owner` — `ADMIN` only; requires Bearer token. Returns the same public user fields as the user list, restricted to role `OWNER`.
+
 ### Admin: Get User
 
 `GET /api/v1/admin/users/{user_id}` — `ADMIN` only; requires Bearer token.
@@ -167,7 +162,7 @@ When Google is not configured, `google_enabled` is `false` and `google_client_id
 {"is_active":false}
 ```
 
-**200:** updated public user object. **401/403:** invalid token or role. **404:** user not found. **409:** administrator cannot deactivate their own account. **422:** invalid body.
+**200:** updated public user object. **401/403:** invalid token or role. **404:** user not found. **409:** administrator cannot deactivate their own account or deactivate the last active administrator. **422:** invalid body.
 
 ### Admin: Update User Role
 
@@ -181,7 +176,7 @@ When Google is not configured, `google_enabled` is `false` and `google_client_id
 
 Allowed roles: `CUSTOMER`, `OWNER`, `ADMIN`.
 
-**200:** updated public user object. **401/403:** invalid token or role. **404:** user not found. **409:** administrator cannot demote their own account. **422:** invalid body or role.
+**200:** updated public user object. **401/403:** invalid token or role. **404:** user not found. **409:** administrator cannot demote their own account or demote the last active administrator. **422:** invalid body or role.
 
 ## Error response examples
 
@@ -205,18 +200,19 @@ Defined in `services/auth-service/.env.example`:
 
 | Variable | Purpose |
 |---|---|
-| `AUTH_JWT_SECRET` | Random signing key (at least 32 bytes); configure the same value securely for token consumers. Never commit the value. |
+| `JWT_SECRET_KEY` | Shared signing key; configure the same value securely for token consumers. Never commit the value. |
+| `JWT_ALGORITHM` | Must be `HS256`. |
 | `AUTH_JWT_ISSUER` | JWT issuer; default `sport-court-auth`. |
 | `AUTH_JWT_TTL_SECONDS` | JWT lifetime in seconds; default `3600`. |
-| `AUTH_DATABASE_URL` | Auth database location; defaults to the dedicated SQLite DB. |
-| `AUTH_CORS_ORIGINS` | Comma-separated allowed browser origins. |
+| `DATABASE_URL` | Auth database connection; Compose supplies the MySQL `auth_db` URL. |
+| `AUTH_CORS_ORIGINS` | Comma-separated allowed browser origins; defaults to `*` for team integration. |
 | `GOOGLE_CLIENT_ID` | Optional public Google OAuth client ID; requires authorized web origin. |
 | `AUTH_SEED_ADMIN_EMAIL`, `AUTH_SEED_ADMIN_PASSWORD`, `AUTH_SEED_ADMIN_NAME` | Optional first-run Admin bootstrap; no default credentials. |
 
 ## Integration items to confirm
 
-- **TV3:** use the shared `AUTH_JWT_SECRET`; confirm `sub` is read as a numeric user ID, role claim is `role`, and email claim is `email`. Their current env names are `BOOKING_JWT_SECRET`, `BOOKING_JWT_ROLE_CLAIM`, `BOOKING_JWT_EMAIL_CLAIM`, `PAYMENT_JWT_SECRET`, and `PAYMENT_JWT_ROLE_CLAIM`.
+- **TV3:** use the shared `JWT_SECRET_KEY`; Auth issues HS256 tokens with numeric-string `sub`, uppercase `role`, `full_name`, and `email` claims. Configure Booking and Payment with the same value.
 - **TV2:** confirm Owner-to-Venue ownership contract. Auth stores the `OWNER` role but does not own venue associations.
-- **TV2 / integration lead:** confirm gateway route and production CORS origins. Local direct Auth port is `8000`.
+- **TV2 / integration lead:** route `/api/v1/auth/*`, `/api/v1/users/*`, `/api/v1/admin/users/*`, and `/api/v1/admin/owners/*` to Auth. Local direct Auth port is `8001`.
 - **Google setup:** provide/configure a valid `GOOGLE_CLIENT_ID` and authorized origin, then run a real Google login test.
 - **TV1:** execute the Auth test plan and record real Pass/Fail evidence; the plan itself is not test evidence.
