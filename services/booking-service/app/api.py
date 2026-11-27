@@ -286,9 +286,35 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
 def owner_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
     if principal.role != "OWNER":
         raise HTTPException(403, "Owners only")
-    # No venue ownership contract exists yet; do not return unscoped booking data.
-    ownership_gateway.owns(principal.user_id, 0)
-    return []
+
+    # Booking stores the Court-issued venue_id directly; verify every distinct
+    # candidate before applying pagination so other owners' rows cannot affect
+    # this owner's page boundaries.
+    candidate_venue_ids = db.scalars(
+        select(Booking.venue_id).distinct().order_by(Booking.venue_id)
+    ).all()
+    owned_venue_ids: list[int] = []
+    for venue_id in candidate_venue_ids:
+        try:
+            owns_venue = ownership_gateway.owns(principal.user_id, venue_id)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                continue
+            raise
+        if owns_venue:
+            owned_venue_ids.append(venue_id)
+
+    if not owned_venue_ids:
+        return []
+
+    query = (
+        select(Booking)
+        .where(Booking.venue_id.in_(owned_venue_ids))
+        .order_by(Booking.created_at.desc(), Booking.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(db.scalars(query))
 
 
 @router.get("/api/v1/owner/revenue", response_model=OwnerRevenueRead, tags=["bookings"])
