@@ -9,38 +9,30 @@
     });
     return params.toString();
   }
-  function page(items, filters, predicate) {
-    var filtered = predicate ? items.filter(predicate) : items;
-    var number = Math.max(1, Number(filters && filters.page) || 1);
-    var size = Math.max(1, Math.min(100, Number(filters && filters.page_size) || 25));
-    return { items: filtered.slice((number - 1) * size, number * size), total: filtered.length, page: number, page_size: size };
-  }
   function listBookings(filters) {
-    var params = { offset: 0, limit: 100 };
+    var f = filters || {};
+    var size = Math.max(1, Math.min(99, Number(f.page_size) || 25));
+    var pageNumber = Math.max(1, Number(f.page) || 1);
+    var params = { offset: (pageNumber - 1) * size, limit: size + 1 };
     return window.CourtApi.get("/api/v1/admin/bookings?" + query(params)).then(function (items) {
       if (!Array.isArray(items)) throw new Error("Booking Service returned an unexpected list response.");
-      var f = filters || {};
-      return page(items, f, function (item) {
-        var id = String(item.id || "");
-        var customer = String(item.customer_id || "");
-        var created = String(item.start_time || "").slice(0, 10);
-        return (!f.booking_id || id.indexOf(String(f.booking_id)) >= 0) &&
-          (!f.user_id || customer.indexOf(String(f.user_id)) >= 0) &&
-          (!f.status || item.status === f.status) &&
-          (!f.date_from || created >= f.date_from) && (!f.date_to || created <= f.date_to);
-      });
+      return {
+        items: items.slice(0, size),
+        page: pageNumber,
+        page_size: size,
+        has_next: items.length > size
+      };
     });
   }
   function listCheckins(filters) {
     var f = filters || {};
-    var size = Math.min(99, Number(f.page_size) || 25);
+    var size = Math.max(1, Math.min(99, Number(f.page_size) || 25));
     var qs = query({ offset: Math.max(0, ((Number(f.page) || 1) - 1) * size), limit: size + 1, result: f.result || "", date_from: f.date_from ? f.date_from + "T00:00:00" : "", date_to: f.date_to ? f.date_to + "T23:59:59" : "" });
     return window.CourtApi.get("/api/v1/admin/check-ins?" + qs).then(function (items) {
       if (!Array.isArray(items)) throw new Error("Booking Service returned an unexpected audit response.");
       var hasNext = items.length > size;
       var current = items.slice(0, size);
-      var filtered = f.booking_id ? current.filter(function (item) { return String(item.booking_id || "").indexOf(String(f.booking_id)) >= 0; }) : current;
-      return { items: filtered, total: 0, page: Number(f.page) || 1, page_size: size, has_next: hasNext };
+      return { items: current, page: Number(f.page) || 1, page_size: size, has_next: hasNext };
     });
   }
   window.AdminManagementApi = {

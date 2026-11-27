@@ -45,9 +45,8 @@
   var adminBookingsState = { status: "idle", data: null, error: "", requestId: 0 };
   var adminCheckinsState = { status: "idle", data: null, error: "", requestId: 0 };
   var adminUsersFilters = { page: 1, page_size: 25, q: "", role: "", is_active: "" };
-  var adminBookingsFilters = { page: 1, page_size: 25, booking_id: "", user_id: "", status: "", date_from: "", date_to: "" };
-  var adminBookingsSearchBy = "booking_id";
-  var adminCheckinsFilters = { page: 1, page_size: 25, booking_id: "", result: "", date_from: "", date_to: "" };
+  var adminBookingsFilters = { page: 1, page_size: 25 };
+  var adminCheckinsFilters = { page: 1, page_size: 25, result: "", date_from: "", date_to: "" };
   var revenueSummaryState = { status: "idle", data: null, error: "" };
   var revenueSummaryFilters = { venue_id: "", date_from: "", date_to: "" };
   var authUser = null;
@@ -283,9 +282,9 @@
   }
   function adminPagination(kind, result) {
     if (!result) return "";
-    var pages = Math.max(1, Math.ceil(result.total / result.page_size));
-    var more = kind === "checkins" ? !!result.has_next : result.page < pages;
-    return '<div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mt-3"><small class="text-secondary">Page ' + result.page + (kind === "checkins" ? "" : " of " + pages + " · " + result.total + " records") + '</small><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + Math.max(1, result.page - 1) + '" ' + (result.page <= 1 ? "disabled" : "") + '>Previous</button><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + (result.page + 1) + '" ' + (!more ? "disabled" : "") + '>Next</button></div></div>';
+    var more = typeof result.has_next === "boolean" ? result.has_next : result.page < Math.max(1, Math.ceil((result.total || 0) / result.page_size));
+    var pageSummary = typeof result.total === "number" ? " of " + Math.max(1, Math.ceil(result.total / result.page_size)) + " · " + result.total + " records" : "";
+    return '<div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mt-3"><small class="text-secondary">Page ' + result.page + pageSummary + '</small><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + Math.max(1, result.page - 1) + '" ' + (result.page <= 1 ? "disabled" : "") + '>Previous</button><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + (result.page + 1) + '" ' + (!more ? "disabled" : "") + '>Next</button></div></div>';
   }
   function adminListState(state) {
     if (state.status === "idle" || state.status === "loading") return '<div class="panel-body text-secondary" role="status">Loading records...</div>';
@@ -485,14 +484,13 @@
         closeCalendarPicker(picker, false);
         if (dataMode === "demo") applyBookingFilters();
         else loadOwnerBookings();
-      } else if (pickerId.indexOf("admin-bookings-") === 0 || pickerId.indexOf("admin-checkins-") === 0) {
-        var adminKind = pickerId.indexOf("admin-bookings-") === 0 ? "bookings" : "checkins";
-        var adminFilters = adminKind === "bookings" ? adminBookingsFilters : adminCheckinsFilters;
+      } else if (pickerId.indexOf("admin-checkins-") === 0) {
+        var adminFilters = adminCheckinsFilters;
         adminFilters[pickerId.slice(pickerId.lastIndexOf("-") + 1) === "from" ? "date_from" : "date_to"] = selectedDate;
         adminFilters.page = 1;
         setCalendarDate(picker, selectedDate);
         closeCalendarPicker(picker, false);
-        loadAdminPage(adminKind, adminFilters);
+        loadAdminPage("checkins", adminFilters);
       } else {
         setCalendarDate(picker, selectedDate);
         var error = picker.closest("form") && picker.closest("form").querySelector('[data-field-error="slot_date"]');
@@ -1002,7 +1000,7 @@
   function bookingPage(active, admin) {
     if (admin) {
       if (dataMode !== "demo") {
-        var filters = '<div class="toolbar admin-filter-toolbar admin-booking-filter-toolbar"><select class="form-select" data-admin-booking-search-by aria-label="Search bookings by"><option value="booking_id" ' + (adminBookingsSearchBy === "booking_id" ? "selected" : "") + '>Booking ID</option><option value="user_id" ' + (adminBookingsSearchBy === "user_id" ? "selected" : "") + '>Customer ID</option></select><input class="form-control" type="search" data-admin-booking-search value="' + esc(adminBookingsFilters[adminBookingsSearchBy]) + '" placeholder="Search by ' + (adminBookingsSearchBy === "booking_id" ? "booking ID" : "customer ID") + '" aria-label="Search by ' + (adminBookingsSearchBy === "booking_id" ? "booking ID" : "customer ID") + '"><select class="form-select" data-admin-booking-status aria-label="Filter status"><option value="">All statuses</option>' + ["PENDING", "CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED", "EXPIRED"].map(function (status) { return '<option value="' + status + '" ' + (adminBookingsFilters.status === status ? "selected" : "") + '>' + status + '</option>'; }).join("") + '</select>' + calendarPickerMarkup("admin-bookings-from", "Date from", adminBookingsFilters.date_from, { emptyLabel: "Date from", filterAttribute: ' data-admin-date-filter="bookings" data-admin-date-field="date_from"' }) + calendarPickerMarkup("admin-bookings-to", "Date to", adminBookingsFilters.date_to, { emptyLabel: "Date to", filterAttribute: ' data-admin-date-filter="bookings" data-admin-date-field="date_to"' }) + '<button class="btn btn-outline-secondary" type="button" data-admin-filter-clear="bookings">Clear filters</button></div>';
+        var filters = '<p class="small text-secondary mb-3">The Booking API supports pagination only. Search, status, and date filters are not available.</p>';
         var content = adminListState(adminBookingsState);
         if (adminBookingsState.status === "loaded" && adminBookingsState.data.items.length) {
           var rows = adminBookingsState.data.items.map(function (booking) {
@@ -1378,7 +1376,7 @@
   function checkinPage(active, admin) {
     if (admin) {
       if (dataMode !== "demo") {
-        var filters = '<div class="toolbar admin-filter-toolbar admin-checkin-filter-toolbar"><input class="form-control" type="search" data-admin-checkin-booking value="' + esc(adminCheckinsFilters.booking_id) + '" placeholder="Booking ID" aria-label="Search by booking ID"><select class="form-select" data-admin-checkin-result aria-label="Filter result"><option value="">All results</option><option value="SUCCESS" ' + (adminCheckinsFilters.result === "SUCCESS" ? "selected" : "") + '>Success</option><option value="FAILED" ' + (adminCheckinsFilters.result === "FAILED" ? "selected" : "") + '>Failed</option></select>' + calendarPickerMarkup("admin-checkins-from", "Date from", adminCheckinsFilters.date_from, { emptyLabel: "Date from", filterAttribute: ' data-admin-date-filter="checkins" data-admin-date-field="date_from"' }) + calendarPickerMarkup("admin-checkins-to", "Date to", adminCheckinsFilters.date_to, { emptyLabel: "Date to", filterAttribute: ' data-admin-date-filter="checkins" data-admin-date-field="date_to"' }) + '<button class="btn btn-outline-secondary" type="button" data-admin-filter-clear="checkins">Clear filters</button></div>';
+        var filters = '<div class="toolbar admin-filter-toolbar admin-checkin-filter-toolbar"><select class="form-select" data-admin-checkin-result aria-label="Filter result"><option value="">All results</option><option value="SUCCESS" ' + (adminCheckinsFilters.result === "SUCCESS" ? "selected" : "") + '>Success</option><option value="FAILED" ' + (adminCheckinsFilters.result === "FAILED" ? "selected" : "") + '>Failed</option></select>' + calendarPickerMarkup("admin-checkins-from", "Date from", adminCheckinsFilters.date_from, { emptyLabel: "Date from", filterAttribute: ' data-admin-date-filter="checkins" data-admin-date-field="date_from"' }) + calendarPickerMarkup("admin-checkins-to", "Date to", adminCheckinsFilters.date_to, { emptyLabel: "Date to", filterAttribute: ' data-admin-date-filter="checkins" data-admin-date-field="date_to"' }) + '<button class="btn btn-outline-secondary" type="button" data-admin-filter-clear="checkins">Clear filters</button></div>';
         var content = adminListState(adminCheckinsState);
         if (adminCheckinsState.status === "loaded" && adminCheckinsState.data.items.length) {
           var rows = adminCheckinsState.data.items.map(function (item) {
@@ -2028,29 +2026,12 @@
     if (adminUserSearch) adminUserSearch.addEventListener("change", updateAdminUserFilters);
     if (adminUserRole) adminUserRole.addEventListener("change", updateAdminUserFilters);
     if (adminUserActive) adminUserActive.addEventListener("change", updateAdminUserFilters);
-    var adminBookingSearchBySelect = document.querySelector("[data-admin-booking-search-by]");
-    var adminBookingSearch = document.querySelector("[data-admin-booking-search]");
-    var adminBookingStatus = document.querySelector("[data-admin-booking-status]");
-    function updateAdminBookingFilters() {
-      adminBookingsSearchBy = adminBookingSearchBySelect ? adminBookingSearchBySelect.value : "booking_id";
-      var searchValue = adminBookingSearch ? adminBookingSearch.value.trim() : "";
-      adminBookingsFilters = { page: 1, page_size: 25, booking_id: adminBookingsSearchBy === "booking_id" ? searchValue : "", user_id: adminBookingsSearchBy === "user_id" ? searchValue : "", status: adminBookingStatus ? adminBookingStatus.value : "", date_from: adminBookingsFilters.date_from, date_to: adminBookingsFilters.date_to };
-      loadAdminPage("bookings", adminBookingsFilters);
-    }
-    [adminBookingSearchBySelect, adminBookingSearch, adminBookingStatus].forEach(function (control) {
-      if (control) control.addEventListener("change", updateAdminBookingFilters);
-      if (control && control.type === "search") control.addEventListener("keydown", function (event) { if (event.key === "Enter") updateAdminBookingFilters(); });
-    });
-    var adminCheckinBooking = document.querySelector("[data-admin-checkin-booking]");
     var adminCheckinResult = document.querySelector("[data-admin-checkin-result]");
     function updateAdminCheckinFilters() {
-      adminCheckinsFilters = { page: 1, page_size: 25, booking_id: adminCheckinBooking ? adminCheckinBooking.value.trim() : "", result: adminCheckinResult ? adminCheckinResult.value : "", date_from: adminCheckinsFilters.date_from, date_to: adminCheckinsFilters.date_to };
+      adminCheckinsFilters = { page: 1, page_size: 25, result: adminCheckinResult ? adminCheckinResult.value : "", date_from: adminCheckinsFilters.date_from, date_to: adminCheckinsFilters.date_to };
       loadAdminPage("checkins", adminCheckinsFilters);
     }
-    [adminCheckinBooking, adminCheckinResult].forEach(function (control) {
-      if (control) control.addEventListener("change", updateAdminCheckinFilters);
-      if (control && control.type === "search") control.addEventListener("keydown", function (event) { if (event.key === "Enter") updateAdminCheckinFilters(); });
-    });
+    if (adminCheckinResult) adminCheckinResult.addEventListener("change", updateAdminCheckinFilters);
     document.querySelectorAll("[data-admin-page]").forEach(function (button) {
       button.addEventListener("click", function () {
         var kind = button.dataset.adminPage;
@@ -2069,12 +2050,11 @@
     document.querySelectorAll("[data-admin-filter-clear]").forEach(function (button) {
       button.addEventListener("click", function () {
         if (button.dataset.adminFilterClear === "bookings") {
-          adminBookingsSearchBy = "booking_id";
-          adminBookingsFilters = { page: 1, page_size: 25, booking_id: "", user_id: "", status: "", date_from: "", date_to: "" };
+          adminBookingsFilters = { page: 1, page_size: 25 };
           render();
           loadAdminPage("bookings", adminBookingsFilters);
         } else {
-          adminCheckinsFilters = { page: 1, page_size: 25, booking_id: "", result: "", date_from: "", date_to: "" };
+          adminCheckinsFilters = { page: 1, page_size: 25, result: "", date_from: "", date_to: "" };
           render();
           loadAdminPage("checkins", adminCheckinsFilters);
         }
