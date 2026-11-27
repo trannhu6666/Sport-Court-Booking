@@ -17,7 +17,6 @@ class BookingRead(BaseModel):
     venue_id: int
     court_id: int
     slot_id: int
-    hold_id: str
     start_time: datetime
     end_time: datetime
     total_amount: Decimal

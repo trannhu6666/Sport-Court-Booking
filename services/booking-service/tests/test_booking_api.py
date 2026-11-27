@@ -12,6 +12,9 @@ def test_create_booking_uses_authenticated_customer_and_server_hold(client):
     assert data["total_amount"] == "25.00"
     assert data["status"] == "PENDING_PAYMENT"
     assert court.holds == 1
+    assert court.held_slots == [55]
+    assert data["slot_id"] == 55
+    assert "hold_id" not in data
     assert datetime.fromisoformat(data["hold_expires_at"]) <= datetime.utcnow() + timedelta(minutes=10, seconds=2)
 
 
@@ -49,7 +52,7 @@ def test_cancellation_policy_and_no_refund(client, context):
     assert response.status_code == 200
     assert response.json()["booking"]["status"] == "CANCELLED"
     assert response.json()["refund_issued"] is False
-    assert court.releases == ["h-cancel"]
+    assert court.releases == [55]
 
 
 def test_cancellation_remains_confirmed_when_court_release_fails(client, monkeypatch):
@@ -64,7 +67,7 @@ def test_cancellation_remains_confirmed_when_court_release_fails(client, monkeyp
     with factory() as db:
         db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
 
-    def failed_release(_hold_id):
+    def failed_release(_slot_id):
         raise HTTPException(503, "Court unavailable")
 
     monkeypatch.setattr(app.api.court_gateway, "release", failed_release)
@@ -134,7 +137,37 @@ def test_expired_hold_transitions_and_releases(client):
     with factory() as db:
         db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
     assert api.get(f"/internal/bookings/{booking_id}/payment-context").json()["status"] == "EXPIRED"
-    assert court.releases == ["h-expire"]
+    assert court.releases == [57]
+
+
+def test_expiration_release_failure_is_reported_and_retried(client, monkeypatch):
+    from fastapi import HTTPException
+
+    api, court, factory = client
+    booking = Booking(booking_code="BK-EXPIRE-RETRY", customer_id=7, venue_id=3, court_id=4,
+                      slot_id=570, hold_id="h-expire-retry", start_time=datetime.utcnow()+timedelta(hours=2),
+                      end_time=datetime.utcnow()+timedelta(hours=3), total_amount=25, status="PENDING_PAYMENT",
+                      hold_expires_at=datetime.utcnow()-timedelta(seconds=1))
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+
+    real_release = court.release
+    attempts = []
+
+    def flaky_release(slot_id):
+        attempts.append(slot_id)
+        if len(attempts) == 1:
+            raise HTTPException(503, "Court unavailable")
+        real_release(slot_id)
+
+    monkeypatch.setattr(court, "release", flaky_release)
+    failed = api.get(f"/internal/bookings/{booking_id}/payment-context")
+    assert failed.status_code == 503
+    with factory() as db:
+        assert db.get(Booking, booking_id).status == "EXPIRED"
+    assert api.get(f"/internal/bookings/{booking_id}/payment-context").json()["status"] == "EXPIRED"
+    assert attempts == [570, 570]
+    assert court.releases == [570]
 
 
 def test_failed_payment_keeps_booking_pending(client):
@@ -157,8 +190,10 @@ def test_court_confirm_failure_stays_pending_then_retry_confirms(client):
     court.confirm_fails = True
     body = {"payment_id": 3, "status": "SUCCESS"}
     assert api.post(f"/internal/bookings/{booking_id}/payment-result", json=body).json()["status"] == "CONFIRMATION_PENDING"
+    assert court.confirmations == [59]
     court.confirm_fails = False
     assert api.post(f"/internal/bookings/{booking_id}/payment-result", json=body).json()["status"] == "CONFIRMED"
+    assert court.confirmations == [59, 59]
 
 
 def test_customer_cannot_call_internal_endpoint_without_internal_credential(client, monkeypatch):

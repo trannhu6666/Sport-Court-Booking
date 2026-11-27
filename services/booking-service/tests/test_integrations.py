@@ -3,41 +3,249 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import app.integrations as integrations
+import httpx
+import pytest
+from fastapi import HTTPException
 
 
-def test_court_hold_parses_expiry_and_amount(monkeypatch):
-    expires_at = "2026-11-01T12:00:00"
-    response_data = {
-        "hold_id": "hold-test-1",
-        "venue_id": 3,
+def tv2_slot_response(slot_id=5, status="HOLD"):
+    return {
+        "slot_id": slot_id,
         "court_id": 4,
-        "slot_id": 5,
-        "start_time": "2026-11-01T13:00:00",
-        "end_time": "2026-11-01T14:00:00",
-        "total_amount": "250000.00",
-        "hold_expires_at": expires_at,
         "court_name": "Court 4",
+        "venue_id": 3,
+        "venue_name": "Venue 3",
+        "owner_id": 8,
+        "slot_date": "2026-11-01",
+        "start_time": "13:00:00",
+        "end_time": "14:00:00",
+        "price_per_hour": "250000.00",
+        "total_amount": "250000.00",
+        "status": status,
+        "hold_expires_at": "2026-11-01T12:10:00" if status == "HOLD" else None,
+        "version": 1,
     }
 
-    class Response:
-        content = b"{}"
 
-        def raise_for_status(self):
-            return None
+class CourtResponse:
+    def __init__(self, status_code=200, body=None):
+        self.status_code = status_code
+        self.body = body
 
-        def json(self):
-            return response_data
+    def json(self):
+        return self.body
 
+
+def setup_court(monkeypatch, response=None, error=None, token="internal-token"):
     monkeypatch.setattr(
         integrations,
         "get_settings",
-        lambda: SimpleNamespace(court_service_url="http://court.test"),
+        lambda: SimpleNamespace(
+            court_service_url="http://court-service:8002/",
+            internal_service_token=token,
+        ),
     )
-    monkeypatch.setattr(integrations.httpx, "request", lambda *args, **kwargs: Response())
+    calls = []
 
-    result = integrations.CourtGateway().hold(slot_id=5, customer_id=7)
+    def request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        if error:
+            raise error
+        return response
 
-    assert result["hold_expires_at"] == datetime.fromisoformat(expires_at)
+    monkeypatch.setattr(integrations.httpx, "request", request)
+    return calls
+
+
+def test_court_hold_uses_tv2_contract_and_parses_slot_response(monkeypatch):
+    calls = setup_court(
+        monkeypatch, response=CourtResponse(body=tv2_slot_response())
+    )
+
+    result = integrations.CourtGateway().hold(slot_id=5)
+
+    assert result["hold_expires_at"] == datetime.fromisoformat("2026-11-01T12:10:00")
     assert result["total_amount"] == Decimal("250000.00")
     assert result["slot_id"] == 5
+    assert result["owner_id"] == 8
     assert result["court_name"] == "Court 4"
+    assert result["start_time"] == datetime.fromisoformat("2026-11-01T13:00:00")
+    method, url, kwargs = calls[0]
+    assert method == "POST"
+    assert url == "http://court-service:8002/internal/api/v1/slots/5/hold"
+    assert kwargs["json"] == {"hold_minutes": 10}
+    assert kwargs["headers"] == {"X-Internal-Token": "internal-token"}
+    assert kwargs["timeout"] == 5
+
+
+def test_court_confirm_and_release_use_slot_id_and_validate_success(monkeypatch):
+    responses = iter((
+        CourtResponse(body=tv2_slot_response(status="CONFIRMED")),
+        CourtResponse(body=tv2_slot_response(status="AVAILABLE")),
+    ))
+    calls = setup_court(monkeypatch, response=None)
+    monkeypatch.setattr(
+        integrations.httpx,
+        "request",
+        lambda method, url, **kwargs: calls.append((method, url, kwargs)) or next(responses),
+    )
+
+    gateway = integrations.CourtGateway()
+    assert gateway.confirm(5) is True
+    assert gateway.release(5) is None
+    assert [(method, url) for method, url, _ in calls] == [
+        ("POST", "http://court-service:8002/internal/api/v1/slots/5/confirm"),
+        ("POST", "http://court-service:8002/internal/api/v1/slots/5/release"),
+    ]
+    assert all(kwargs["headers"] == {"X-Internal-Token": "internal-token"} for _, _, kwargs in calls)
+
+
+@pytest.mark.parametrize(("status_code", "expected"), [(404, 404), (409, 409), (401, 503), (403, 503), (500, 503)])
+def test_court_hold_maps_tv2_error_responses(monkeypatch, status_code, expected):
+    setup_court(monkeypatch, response=CourtResponse(status_code=status_code, body={}))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().hold(5)
+    assert exc.value.status_code == expected
+
+
+def test_court_missing_internal_token_fails_before_request(monkeypatch):
+    calls = setup_court(monkeypatch, response=CourtResponse(body=tv2_slot_response()), token="")
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().hold(5)
+    assert exc.value.status_code == 503
+    assert calls == []
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("offline"), httpx.TimeoutException("timeout")])
+def test_court_connection_and_timeout_fail_as_unavailable(monkeypatch, error):
+    setup_court(monkeypatch, error=error)
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().hold(5)
+    assert exc.value.status_code == 503
+
+
+def test_confirm_and_release_do_not_claim_success_for_wrong_slot_status(monkeypatch):
+    setup_court(monkeypatch, response=CourtResponse(body=tv2_slot_response(status="HOLD")))
+    with pytest.raises(HTTPException) as confirm_error:
+        integrations.CourtGateway().confirm(5)
+    assert confirm_error.value.status_code == 502
+
+    with pytest.raises(HTTPException) as release_error:
+        integrations.CourtGateway().release(5)
+    assert release_error.value.status_code == 502
+
+
+@pytest.mark.parametrize("method", ["confirm", "release"])
+def test_confirm_and_release_surface_court_failures(monkeypatch, method):
+    setup_court(monkeypatch, response=CourtResponse(status_code=409, body={}))
+    with pytest.raises(HTTPException) as exc:
+        getattr(integrations.CourtGateway(), method)(5)
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("body", [None, [], {"slot_id": 5}])
+def test_court_unexpected_response_format_is_rejected(monkeypatch, body):
+    setup_court(monkeypatch, response=CourtResponse(body=body))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().hold(5)
+    assert exc.value.status_code == 502
+
+
+class OwnershipResponse:
+    def __init__(self, status_code=200, body=None):
+        self.status_code = status_code
+        self.body = body
+
+    def json(self):
+        return self.body
+
+
+def ownership_body(is_owner):
+    return {"venue_id": 23, "owner_id": 8, "is_owner": is_owner}
+
+
+def setup_ownership(monkeypatch, token="configured-token", response=None, error=None):
+    monkeypatch.setattr(
+        integrations,
+        "get_settings",
+        lambda: SimpleNamespace(
+            court_service_url="http://court.test/", internal_service_token=token
+        ),
+    )
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        if error:
+            raise error
+        return response
+
+    monkeypatch.setattr(integrations.httpx, "get", get)
+    return calls
+
+
+def test_venue_ownership_success_uses_tv2_contract(monkeypatch):
+    calls = setup_ownership(
+        monkeypatch, response=OwnershipResponse(body=ownership_body(True))
+    )
+
+    assert integrations.VenueOwnershipGateway().owns(8, 23) is True
+    url, kwargs = calls[0]
+    assert url == "http://court.test/internal/api/v1/venues/23/ownership"
+    assert kwargs["params"] == {"owner_id": 8}
+    assert kwargs["headers"] == {"X-Internal-Token": "configured-token"}
+    assert kwargs["timeout"] == 5
+
+
+def test_venue_ownership_denied_returns_false(monkeypatch):
+    setup_ownership(
+        monkeypatch, response=OwnershipResponse(body=ownership_body(False))
+    )
+    assert integrations.VenueOwnershipGateway().owns(8, 23) is False
+
+
+def test_venue_not_found_is_preserved(monkeypatch):
+    setup_ownership(monkeypatch, response=OwnershipResponse(status_code=404))
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 404
+
+
+def test_missing_internal_token_fails_closed_without_request(monkeypatch):
+    calls = setup_ownership(monkeypatch, token="", response=OwnershipResponse(body=ownership_body(True)))
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 503
+    assert calls == []
+
+
+def test_court_unavailable_fails_closed(monkeypatch):
+    setup_ownership(monkeypatch, error=httpx.ConnectError("connection failed"))
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 503
+
+
+def test_invalid_internal_token_is_not_treated_as_ownership_denial(monkeypatch):
+    setup_ownership(monkeypatch, response=OwnershipResponse(status_code=403))
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_ownership_internal_auth_errors_fail_closed_as_unavailable(monkeypatch, status_code):
+    setup_ownership(monkeypatch, response=OwnershipResponse(status_code=status_code))
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 503
+
+
+def test_invalid_or_mismatched_ownership_response_fails_closed(monkeypatch):
+    setup_ownership(
+        monkeypatch,
+        response=OwnershipResponse(body={"venue_id": 99, "owner_id": 8, "is_owner": True}),
+    )
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 502

@@ -35,10 +35,10 @@ def _expire_if_needed(booking: Booking, db: Session) -> None:
     if booking.status == "PENDING_PAYMENT" and booking.hold_expires_at <= utcnow():
         booking.status = "EXPIRED"
         db.commit()
-        try:
-            court_gateway.release(booking.hold_id)
-        except HTTPException:
-            pass
+    if booking.status == "EXPIRED":
+        # Court release is idempotent for an AVAILABLE slot. Retry it on later
+        # reads if an earlier request could not reach Court; never hide failure.
+        court_gateway.release(booking.slot_id)
 
 
 def _complete_if_needed(booking: Booking, db: Session) -> None:
@@ -108,21 +108,25 @@ def create_booking(payload: BookingCreate, principal: Principal = Depends(curren
         _complete_if_needed(existing, db)
         if existing.status in ACTIVE_STATUSES:
             raise HTTPException(409, "An active booking already exists for this slot")
-    hold = court_gateway.hold(payload.slot_id, principal.user_id)
+    hold = court_gateway.hold(payload.slot_id)
     now = utcnow()
     expiry = hold["hold_expires_at"]
     if expiry.tzinfo:
         expiry = expiry.astimezone(timezone.utc).replace(tzinfo=None)
     if expiry <= now:
+        court_gateway.release(int(hold["slot_id"]))
         raise HTTPException(502, "Court returned an expired hold")
     expiry = min(expiry, now + timedelta(minutes=10))
+    booking_code = f"BK-{token_hex(8).upper()}"
     try:
         booking = Booking(
-            booking_code=f"BK-{token_hex(8).upper()}", customer_id=principal.user_id,
+            booking_code=booking_code, customer_id=principal.user_id,
             customer_email=principal.email,
             venue_id=int(hold["venue_id"]), court_id=int(hold["court_id"]), slot_id=int(hold["slot_id"]),
             court_name=str(hold["court_name"])[:150] if hold.get("court_name") else None,
-            hold_id=str(hold["hold_id"]), start_time=datetime.fromisoformat(str(hold["start_time"])),
+            # The existing TV3 schema still requires this unique legacy column.
+            # It is a local compatibility value, never a Court-issued hold ID.
+            hold_id=booking_code, start_time=datetime.fromisoformat(str(hold["start_time"])),
             end_time=datetime.fromisoformat(str(hold["end_time"])), total_amount=hold["total_amount"],
             status="PENDING_PAYMENT", hold_expires_at=expiry,
         )
@@ -133,8 +137,8 @@ def create_booking(payload: BookingCreate, principal: Principal = Depends(curren
     except (IntegrityError, ValueError, TypeError, KeyError) as exc:
         db.rollback()
         try:
-            court_gateway.release(str(hold["hold_id"]))
-        except (HTTPException, KeyError):
+            court_gateway.release(int(hold["slot_id"]))
+        except HTTPException:
             pass
         if isinstance(exc, IntegrityError):
             raise HTTPException(409, "Booking conflicts with an existing record") from exc
@@ -181,7 +185,7 @@ def cancel_booking(booking_id: int, principal: Principal = Depends(current_princ
     # Keep the booking confirmed if Court cannot release the reservation, so the
     # customer can retry cancellation after the Court integration recovers.
     try:
-        court_gateway.release(booking.hold_id)
+        court_gateway.release(booking.slot_id)
     except HTTPException as exc:
         raise HTTPException(503, "Court Service could not release the reservation") from exc
     booking.status = "CANCELLED"
@@ -408,7 +412,7 @@ def payment_result(booking_id: int, result: PaymentResult, db: Session = Depends
             db.commit()
             db.refresh(booking)
         try:
-            court_gateway.confirm(booking.hold_id)
+            court_gateway.confirm(booking.slot_id)
         except HTTPException:
             return {"status": "CONFIRMATION_PENDING", "court_confirmation": "RETRY_REQUIRED"}
         booking.status = "CONFIRMED"

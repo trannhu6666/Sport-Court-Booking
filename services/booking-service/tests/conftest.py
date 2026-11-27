@@ -15,20 +15,24 @@ from app.security import Principal, current_principal, require_internal
 class FakeCourt:
     def __init__(self):
         self.holds = 0
+        self.held_slots = []
         self.releases = []
+        self.confirmations = []
         self.confirm_fails = False
 
-    def hold(self, slot_id, customer_id):
+    def hold(self, slot_id):
         self.holds += 1
+        self.held_slots.append(slot_id)
         now = datetime.utcnow()
-        return {"hold_id": f"hold-{self.holds}", "venue_id": 3, "court_id": 4, "slot_id": slot_id,
+        return {"venue_id": 3, "court_id": 4, "slot_id": slot_id, "court_name": "Court 4",
                 "start_time": now + timedelta(hours=2), "end_time": now + timedelta(hours=3),
                 "total_amount": Decimal("25.00"), "hold_expires_at": now + timedelta(minutes=15)}
 
-    def release(self, hold_id):
-        self.releases.append(hold_id)
+    def release(self, slot_id):
+        self.releases.append(slot_id)
 
-    def confirm(self, hold_id):
+    def confirm(self, slot_id):
+        self.confirmations.append(slot_id)
         if self.confirm_fails:
             from fastapi import HTTPException
             raise HTTPException(503, "Court unavailable")
