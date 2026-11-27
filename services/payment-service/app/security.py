@@ -28,11 +28,13 @@ def current_principal(authorization: str | None = Header(default=None)) -> Princ
         head, body, signature = token.split(".")
         decode = lambda part: json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
         header, claims = decode(head), decode(body)
-        if header.get("alg") != "HS256":
+        if header.get("alg") != settings.jwt_algorithm:
             raise ValueError("unsupported algorithm")
         expected = base64.urlsafe_b64encode(hmac.new(settings.jwt_secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
         if not hmac.compare_digest(signature, expected) or int(claims.get("exp", 0)) <= int(time.time()):
             raise ValueError("invalid signature or expiry")
+        if claims.get("iss") != settings.jwt_issuer:
+            raise ValueError("invalid issuer")
         if "nbf" in claims and int(claims["nbf"]) > int(time.time()):
             raise ValueError("token not active")
         user_id = int(claims["sub"])
