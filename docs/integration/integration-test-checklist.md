@@ -80,7 +80,7 @@ Use disposable test accounts and data. Record actual date, branch/commit, enviro
 | QR-02 | Scan same token twice or submit concurrent scans | First valid scan may succeed once; later/concurrent duplicate is rejected; no second transition | TV3 | API | NOT TESTED |
 | QR-03 | Scan invalid token, wrong venue, unowned venue, non-Owner, or unconfirmed booking | Actual 404/403/409 behavior; no check-in success | TV3 + TV2 | API | NOT TESTED |
 | QR-04 | Test before allowed window, exactly 30 minutes before, at booking end, and after end | Enforce window from 30 minutes before start until strictly before end | TV3 | Unit / API | NOT TESTED |
-| QR-05 | Exercise webcam, camera-denied, scanner-unavailable, manual token entry and result UI | Ownership boundary and camera error handling match team decision; no duplicate scanner page | TV2 + TV3 | UI integration | NOT TESTED |
+| QR-05 | Exercise TV3-owned webcam, camera-denied, scanner-unavailable, manual token entry and result UI | TV3 scanner UI reports camera/scanner errors and displays the backend result; no success is shown without API confirmation | TV3 (TV2 for shared Gateway/shell issues) | UI integration | NOT TESTED |
 | QR-06 | Review Admin check-in audit | Filters and audit fields work; no raw QR token or hash exposed | TV3 | API / UI integration | NOT TESTED |
 
 ## 8. Admin monitoring
@@ -99,7 +99,7 @@ Use disposable test accounts and data. Record actual date, branch/commit, enviro
 | DEPLOY-01 | Start agreed stack in disposable environment and inspect health | Ports 8080/8001/8002/8003/8004 reachable as agreed; DB health is distinct from process health | TV2 + all | Full E2E | NOT TESTED |
 | DEPLOY-02 | Request Auth, Court, Booking, Payment routes through Gateway | Correct upstream selected; Authorization forwarded; public path retained | TV2 + all | Service integration | NOT TESTED |
 | DEPLOY-03 | Request internal route through Gateway | Gateway blocks it; service-to-service call on Docker network still requires internal token | TV2 + service owners | Service integration | NOT TESTED |
-| DEPLOY-04 | Initialize each service DB with its SQL directory on a fresh disposable volume | Correct service schema loads in its own DB; no cross-service foreign keys | TV2 + all | Full E2E | NOT TESTED |
+| DEPLOY-04 | Initialize all four service databases (Auth, Court, Booking, Payment) with their own SQL/init source on fresh disposable volumes | Four services use four independent databases; each service schema loads in its own DB; no cross-service foreign keys | TV1 + TV2 + TV3 | Full E2E | NOT TESTED |
 | DEPLOY-05 | Restart with an existing DB volume after schema file changes | Confirm scripts are not assumed to rerun; use separately reviewed upgrade plan | TV2 + service owner | Full E2E | NOT TESTED |
 | DEPLOY-06 | Stop a downstream service and call through Gateway | Bounded timeout and expected 502/504 error; no false application success | TV2 + affected owner | Service integration | NOT TESTED |
 

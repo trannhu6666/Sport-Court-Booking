@@ -2,6 +2,8 @@
 
 > **Historical implementation notes — not the current integration contract.** This document records an earlier TV3 implementation state. Its port assignments, provisional JWT assumptions, `hold_id` Court API description, and ownership-integration blockers have been superseded by current source and team references. Use [the API endpoint reference](api-endpoints.md), [the TV2–TV3 Customer handoff](integration/customer-court-selection-tv2-tv3.md), [the shared integration guide](integration/README.md), and the TV2 `team_integration_notice.md` on `feature/tv2-backend` for current contracts. Dated test and schema observations below remain historical evidence only; verify them again before relying on them.
 
+> **Current team baseline:** four microservices with four independent databases (Auth, Court, Booking, Payment). The team has also confirmed that TV3 owns the Owner QR webcam/scanner UI and its QR/check-in flow. Older three-database/module wording and any pre-decision scanner notes below are historical only; see the maintained [team ownership guide](integration/team-ui-ownership.md).
+
 Status: Task 03 adds Booking QR check-in and confirmation email on top of the Task 02 core. Each microservice owns an independent MySQL database:
 
 | Service | Owner | Database |
@@ -83,7 +85,7 @@ Booking's four live tables and Payment's three live tables were compared with th
 
 New editable ERD sources and PNG exports are available: [Booking ERD v2 source](diagrams/Booking_ERD_v2.dot), [Booking ERD v2 PNG](diagrams/Booking_ERD_v2.png), [Payment ERD v2 source](diagrams/Payment_ERD_v2.dot), and [Payment ERD v2 PNG](diagrams/Payment_ERD_v2.png). The original `Booking_erd.png` and `Payment_erd.png` files were preserved.
 
-For the project report, update TV3 route tables from [API Contract v2](api-endpoints.md), use the four database names listed above, add `payment_notifications`, nullable Booking email/court snapshots, and all VNPay attempt fields and constraints. Keep Auth/Court paths, JWT details, and venue ownership behavior marked provisional until TV1/TV2 confirm their contracts.
+At the time of these historical notes, Auth/Court paths, JWT details, and venue ownership behavior were provisional. The current team baseline and inspected Auth/Court contracts are documented in [the integration reading guide](integration/README.md), [the Auth integration guide](integration/auth-integration-tv1-tv2-tv3.md), and the TV2 handover/source; verify the exact branch revision before integration. For the project report, use [API Contract v2](api-endpoints.md), the four database names above, `payment_notifications`, nullable Booking email/court snapshots, and VNPay attempt fields and constraints.
 
 ## Testing
 

@@ -32,9 +32,9 @@ This report audits the documentation available in the repository and the team so
 | `docs/integration/auth-integration-tv1-tv2-tv3.md` | Source-reviewed Auth/JWT/session/Gateway integration summary. | KEEP | Useful cross-team reference with explicit unresolved session behavior and test limitations. | Link from the main guide; verify against current TV1 source before integration. |
 | `docs/integration/customer-booking-payment-tv1-tv2-tv3.md` | Customer booking-to-payment workflow and status boundaries. | KEEP | Describes the cross-service flow and links to the more focused slot handoff guide. | No merge; both documents cover different scopes. |
 | `docs/integration/customer-court-selection-tv2-tv3.md` | Detailed TV2 selected-slot handoff and Booking checkout integration. | KEEP | Unique TV2-to-TV3 input boundary and test scenarios. | No merge; linked from both role lists. |
-| `docs/integration/owner-admin-booking-checkin.md` | Owner/Admin Booking, ownership, QR, and check-in behavior. | KEEP | Unique backend API and UI ownership notes, including pending scanner decision. | No merge; linked from the main guide. |
+| `docs/integration/owner-admin-booking-checkin.md` | Owner/Admin Booking, ownership, QR, and check-in behavior. | UPDATE | Unique API guidance; its prior scanner ownership statement was pending and is now superseded by the confirmed TV3 assignment. | No merge; linked from the main guide. |
 | `docs/integration/integration-test-checklist.md` | Cross-team integration test plan. | KEEP | Test plan covers scenarios not replaced by unit reports; cases remain `NOT TESTED` until executed. | No merge; linked as the test entry point. |
-| `docs/integration/team-ui-ownership.md` | Consolidated UI/backend ownership and QR discrepancy. | KEEP | Preserves proposal and task allocation without silently choosing between them. | No merge; use with the original assignment sources. |
+| `docs/integration/team-ui-ownership.md` | Consolidated UI/backend ownership and current team decisions. | UPDATE | Preserves the original source wording and records the confirmed four-service/four-database baseline and TV3 Owner QR scanner assignment. | No merge; use with the original assignment sources. |
 | `docs/diagrams/Booking_ERD_v2.dot`, `Booking_ERD_v2.png` | Editable Booking ERD and rendered view. | KEEP | Editable and readable forms serve different use cases. | No merge. |
 | `docs/diagrams/Payment_ERD_v2.dot`, `Payment_ERD_v2.png` | Editable Payment ERD and rendered view. | KEEP | Editable and readable forms serve different use cases. | No merge. |
 | `docs/diagrams/Booking_erd.png`, `Payment_erd.png` *(untracked)* | Original Booking and Payment ERD images. | KEEP | Original historical diagrams; do not remove merely because v2 exists. | v2 files are newer working diagrams but do not erase the originals. |
@@ -57,13 +57,13 @@ This report audits the documentation available in the repository and the team so
 
 ## 3. Confirmed conflicts and team decisions
 
-| Conflict | Current code/configuration evidence | Conflicting documentation | Required decision |
+| Conflict | Current code/configuration evidence | Conflicting documentation | Status / action |
 |---|---|---|---|
-| Three-database/module allocation vs four deployed services | Fetched TV2 Compose defines Auth/Court/Booking/Payment containers on 8001/8002/8003/8004, each with a database; Gateway is 8080. | Original allocation wording and older TV3 notes describe three databases or Payment/QR as Booking modules. | TV1, TV2, and TV3 confirm whether the later four-service/four-database arrangement supersedes that wording. |
+| Three-database/module allocation vs four deployed services | Fetched TV2 Compose defines Auth/Court/Booking/Payment containers on 8001/8002/8003/8004, each with its own database; Gateway is 8080. The team has confirmed four services and four databases as the project baseline. | Original assignment wording and older TV3 notes describe three databases or Payment/QR as Booking modules. | **RESOLVED: CONFIRMED TEAM DECISION.** Current-facing docs use four services/four databases; original wording is preserved as historical source material. |
 | Old service ports and Court adapter paths | Current TV2 Compose/Nginx use the four ports above and route API prefixes through Gateway. Current Court contract uses `slot_id` paths under `/internal/api/v1/slots/...`. | The API reference and frontend guide have been reconciled. The backend foundation note is explicitly marked historical. | Source/config is clear for the inspected revisions; recheck during integration. |
 | Auth database capability vs deployment choice | TV1 Auth supports MySQL and SQLite local development; TV2 Compose supplies a MySQL URL for shared deployment. | Older notes may describe MySQL as the only supported mode or describe a different database split. | Treat Compose's MySQL as the shared deployment choice; TV1/TV2 confirm any deployment change. |
 | Customer vs Management session | Customer adapter exposes `window.AUTH.getAccessToken()` and shared `localStorage` keys. Management `api.js` uses `sessionStorage["managementAccessToken"]`. | Shared-session guidance describes one common browser session. | TV1, TV2, and TV3 agree a session handoff before changing shared auth/navigation. |
-| QR scanner UI allocation | Proposal assigns QR logic to TV3 and says TV2 owns the Owner web interface; detailed allocation assigns a TV3 Owner webcam Check-in page. | The two source documents disagree about the scanner UI boundary. | TV2 and TV3 confirm the split; involve TV1 if shared layout/auth is affected. The proposed split in `team-ui-ownership.md` is not approved. |
+| QR scanner UI allocation | The detailed allocation assigns the Owner webcam Check-in page to TV3; the team has explicitly confirmed TV3 ownership of the Owner webcam/scanner UI and QR/check-in flow. | The Proposal broadly assigns the Owner interface to TV2. | **RESOLVED: CONFIRMED TEAM DECISION.** Preserve the Proposal wording as source history. Coordinate only shared shell/auth/Gateway integration if affected. |
 | Implementation claims vs verification | Source inspection and mocked tests establish local behavior only. The current integration checklist is a plan and labels cases `NOT TESTED`. | Older reports refer to different dates, branches, and environments. | Record implementation, browser verification, and live E2E separately with commit/environment/evidence. |
 
 ## 4. Required documentation still missing or stale
@@ -92,13 +92,37 @@ This documentation audit inspected the local tree and fetched TV1/TV2/TV3 refs. 
 | `docs/tv3-backend-foundation.md` | UPDATE | The dated narrative contains obsolete ports, provisional JWT assumptions, and the superseded `/internal/holds/{hold_id}` contract. Other dated test/schema observations remain historical and may retain unique evidence. | Added a prominent historical-only notice and links to maintained references; retained the historical body without presenting its old contract as current. |
 | `docs/integration/README.md` | UPDATE | Reading instructions still called the API reference stale and repeated old port warnings, and described the root README as title-only. Those statements became inaccurate after this review. | Updated the reading order and descriptions; retained live-test limits, branch-specific source-of-truth guidance, and unresolved team decisions. |
 | `docs/integration/customer-court-selection-tv2-tv3.md` | UPDATE | Its limitations section said the API reference still contained stale ports and proposed paths, now corrected in this review. | Replaced that stale note with a reminder to recheck exact branch revisions and not infer live connectivity. |
-| `docs/integration/team-ui-ownership.md` | PENDING TEAM CONFIRMATION | It accurately preserves the Proposal versus detailed task-allocation disagreement on Owner QR webcam/scanner UI; no source owner can resolve that allocation alone. | No ownership decision changed. The proposed split remains explicitly unapproved. |
+| `docs/integration/team-ui-ownership.md` | UPDATE | The document needed to record the confirmed four-service/four-database baseline and TV3's Owner QR webcam/scanner assignment while preserving the original source wording. | Updated to show the current decisions and remove the scanner's pending status. |
 | `Sports_Court_Booking_Proposal.docx` | KEEP | This remains an original project source. Its QR wording conflicts with the detailed allocation but must be preserved as evidence, not edited to force consistency. | No change. |
 | `../Sport_Cours_Booking_PhanCong.docx` *(adjacent workspace; outside repository)* | KEEP | This remains the detailed task-allocation source. Its QR webcam assignment conflicts with the Proposal; preserve the original and ask the team to decide. | No change. |
 
-### Decisions requiring team confirmation
+### Previous pending decisions now resolved
 
-- **QR webcam/scanner ownership:** “Does TV3 own the entire Owner QR Check-in webcam page/component as the detailed allocation says, or does TV2 own the containing Owner interface and integrate a TV3-owned QR/check-in component? Who owns camera permission/errors and final browser integration?” Responsible: TV2 (Như) and TV3 (Trân); include TV1 (Vy) if shared navigation/auth changes.
-- **Service/database deployment wording:** “Does the current four-service/four-database Compose layout supersede the Proposal/task-allocation wording that describes a three-database/module split?” Responsible: TV1 (Vy), TV2 (Như), and TV3 (Trân). Current TV2 Compose is clear about its implementation; the question is whether that implementation is the approved project baseline.
+- **QR webcam/scanner ownership:** Resolved by the team decision supplied for this documentation task: TV3 owns the Owner QR webcam/scanner UI, camera permission/error states, and QR/check-in flow. The Proposal's broader Owner-interface wording remains preserved as original source language.
+- **Service/database deployment wording:** Resolved by the team decision supplied for this documentation task: the approved baseline is four microservices and four independent databases. Older three-database/module descriptions remain historical.
 
-`KEEP` of the original Proposal/allocation documents does not resolve either question. No document was deleted or merged. This follow-up changed documentation only and did not start implementation work.
+### Remaining verified documentation issue
+
+- Booking and Payment checked-in `.env.example` files still advertise legacy per-service JWT/internal-token variable names, while current config reads the agreed shared `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `INTERNAL_TOKEN`. This is a TV3 configuration/documentation mismatch and requires a separate scoped configuration change; this documentation task records it without modifying config files.
+
+`KEEP` of the original Proposal/allocation documents preserves the source history; the current team decisions above resolve the deployment baseline and scanner assignment. No document was deleted or merged. This follow-up changed documentation only and did not start implementation work.
+
+## 7. Documentation finalization update
+
+**Reviewed:** 2026-11-28, after the team confirmed the architecture and QR ownership decisions. The current-facing guidance was compared with the checked-in TV3 source/config, the locally available `origin/feature/tv2-backend` Compose/Gateway/Court source at `59d4133`, and the supplied team decisions. This review was static; it did not run services or tests.
+
+| Document | Decision | Finalization |
+|---|---|---|
+| `docs/integration/team-ui-ownership.md` | UPDATE | Records four services/four databases and TV3 ownership of the Owner QR webcam/scanner, permission/error behavior, QR logic, and result UI. Original Proposal wording remains cited as historical source wording. |
+| `docs/integration/README.md` | UPDATE | Removes the two resolved items from pending status, records the confirmed baseline and scanner owner, and records the stale TV3 `.env.example` names as a separate mismatch. |
+| `docs/integration/owner-admin-booking-checkin.md` | UPDATE | Changes scanner ownership from pending to confirmed while keeping live authorization and browser verification untested. |
+| `docs/integration/integration-test-checklist.md` | UPDATE | Assigns scanner UI verification to TV3 and explicitly describes four independent service databases in the deployment case. Test state remains `NOT TESTED`. |
+| `docs/api-endpoints.md` | UPDATE | Aligns the internal-auth note with the confirmed shared `INTERNAL_TOKEN` name and TV2 Court handover; retained the existing local Auth/session edits. |
+| `docs/tv3-backend-foundation.md` | UPDATE | Adds a current-baseline notice and labels earlier provisional Auth/Court notes as historical. |
+
+### Remaining issues and boundaries
+
+- Booking and Payment `.env.example` files still show legacy per-service JWT/internal-token variable names; current config reads the agreed shared names. This needs a separate TV3 configuration task and was not changed here.
+- The Management Court UI route mismatch and the Customer TV2-to-TV3 browser handoff remain documented issues; this task changed documentation only and did not alter application code.
+- Historical proposal/task-allocation wording remains intact. The confirmed team decision governs the current implementation; it does not rewrite the source documents.
+- No documentation, code, Compose, schema, or environment file was staged or committed. Existing non-documentation working-tree changes were preserved.

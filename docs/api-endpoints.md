@@ -15,8 +15,10 @@ Each service owns its database. IDs referring to another service (for example `b
 
 ## Authentication and common behavior
 
-- Customer, Owner, and Admin operations require `Authorization: Bearer <JWT>`. Current TV3 code verifies HS256 signatures, numeric `sub`, `exp`, optional `nbf`, and a configured role claim (`CUSTOMER`, `OWNER`, `ADMIN`). TV1 has not confirmed these claims, so this is provisional. Missing JWT configuration returns 503; missing/invalid bearer credentials return 401; wrong role/resource access returns 403 (some payment lookups use 404 to conceal another customer's resource).
-- Internal routes require `X-Internal-Token`. The shared token and internal paths are TV3 assumptions, not a confirmed TV1/TV2 contract.
+- Customer, Owner, and Admin operations require `Authorization: Bearer <JWT>`. TV1 issues HS256 JWTs using the shared `JWT_SECRET_KEY`, with a numeric-string `sub`, uppercase `role`, `full_name`, `email`, `iat`, `exp`, and `iss`; TV3 verifies the configured algorithm, signature, subject, expiration, and role. Missing JWT configuration returns 503; missing/invalid bearer credentials return 401; wrong role/resource access returns 403 (some payment lookups use 404 to conceal another customer's resource).
+
+- The browser adapter is a JavaScript interface, not a REST endpoint: `frontend/assets/js/tv1-auth.js` exposes `window.AUTH.getAccessToken()`. It owns `localStorage` keys `access_token`, `user_role`, and `user_info`. API-backed Customer pages load `tv1-auth.js` before `tv3-api.js`; TV3 obtains the token only through the adapter and sends it as a Bearer header. On HTTP 401 the frontend clears the adapter session and offers sign-in; HTTP 403 remains a permission denial. A temporary `window.TV1_AUTH` alias supports older TV1 account/welcome consumers; new consumers must use `window.AUTH`.
+- Internal routes require `X-Internal-Token`. The team-confirmed shared environment name is `INTERNAL_TOKEN`; Booking/Payment send it as this header to the configured service URL. TV2's current Court handover/source defines the Court internal routes. Runtime secret distribution and live service connectivity remain unverified.
 - A missing/unconfigured auth secret or internal token fails closed (503); invalid credentials return 401; wrong role or resource ownership returns 403.
 - Paginated list routes accept `offset` (default 0) and `limit` (default 50, maximum 100).
 - Validation errors use FastAPI's 422 response. Error bodies use `{"detail":"..."}` unless an endpoint specifies another format.

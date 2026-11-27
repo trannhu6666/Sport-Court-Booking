@@ -1,11 +1,11 @@
 # Owner and Admin Booking Management and QR Check-in
 
-**Status:** TV3 endpoint and UI source reviewed; camera ownership and live authorization remain unresolved/unverified.
+**Status:** TV3 endpoint and UI source reviewed; TV3's scanner ownership is confirmed; live authorization and browser integration remain unverified.
 **Last reviewed:** 2026-11-28
 
 ## 1. Ownership boundary
 
-TV3 owns Booking lifecycle, Payment, QR generation/validation/check-in logic, and assigned Booking pages. The detailed task allocation lists Owner Bookings, Booking Detail, QR Check-in by webcam, and Revenue Summary under TV3. The proposal separately says TV3 owns QR logic while TV2 owns the Owner web interface. The UI split for camera/webcam, scanner component, camera permission/error behavior, and containing page is therefore **PENDING TEAM CONFIRMATION**. See [team-ui-ownership.md](team-ui-ownership.md). Do not duplicate or move the scanner without agreement.
+TV3 owns Booking lifecycle, Payment, QR generation/validation/check-in logic, Owner Bookings, Booking Detail, the QR Check-in webcam/scanner UI, camera permission/error behavior, and result UI. This is the confirmed team assignment from the detailed task allocation and the latest team decision. The Proposal's broader TV2 Owner-interface wording is retained as source history; it does not leave the scanner assignment pending. See [team-ui-ownership.md](team-ui-ownership.md).
 
 TV2 owns Court and Schedule rules, Gateway, and assigned venue/court Owner screens. Auth identity/roles are owned by TV1. Backend authorization remains authoritative for every Owner operation.
 
@@ -69,7 +69,7 @@ Booking’s EmailLog records confirmation email status (PENDING, SUCCESS, or FAI
 
 | Decision/test | Responsible | Current status |
 |---|---|---|
-| Confirm webcam/camera scanner UI owner, camera permission UX, and integration boundary | TV2 + TV3; align with TV1 for shared layout/auth if affected | PENDING CONFIRMATION |
+| Verify TV3 webcam/scanner UI, camera permission UX, and check-in result flow in browser | TV3; coordinate shared shell/Gateway changes with TV2 and TV1 if affected | NOT TESTED |
 | Verify Management Owner token/session integration with TV1 Auth contract | TV1 + TV3; TV2 for Gateway/shared shell | MISMATCH in current source; live test NOT TESTED |
 | Verify Owner list/detail/QR ownership with live Court internal endpoint | TV2 + TV3 | Mock tests exist; live service test NOT TESTED |
 | Verify successful scan once and repeat scan rejection through browser and Gateway | TV2 + TV3 | NOT TESTED |

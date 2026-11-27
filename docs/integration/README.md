@@ -18,12 +18,12 @@ This guide is the navigation page for TV1, TV2, and TV3. The proposal and task a
 | 1 | `../../Sports_Court_Booking_Proposal.docx` | Project scope, service decomposition, business goals, and original QR responsibility wording. | Before implementation |
 | 2 | `../../../Sport_Cours_Booking_PhanCong.docx` *(outside this repository, adjacent workspace file)* | Detailed member and page allocation. Preserve its assignments; coordinate any conflict. | Before implementation |
 | 3 | `../../FinalProject_BasicUI.pdf` | Shared Customer, Owner, and Admin wireframe flow and page names. | Before implementation |
-| 4 | `team-ui-ownership.md` | Consolidated UI/backend ownership, shared frontend rules, handoffs, and the unresolved QR scanner split. | Before implementation |
+| 4 | `team-ui-ownership.md` | Consolidated UI/backend ownership, shared frontend rules, handoffs, and the confirmed TV3 Owner QR webcam/scanner assignment. | Before implementation |
 | 5 | `origin/feature/tv2-backend:team_integration_notice.md` | Agreed service ports, shared environment names, Gateway paths, and service-to-service conventions. **Not present in this branch; read it from TV2's branch.** | Before integration |
 | 6 | `../../docker-compose.yml` and `../../gateway/nginx.conf` | Actual current deployment wiring, upstreams, public prefixes, and database mounts. Inspect the same TV2 revision as the handover. | Before integration |
 | 7 | `../../README.md` | Repository landing page links to this reading guide but does not define environment setup or shared-service run procedures. Confirm those with service owners before starting shared services. | Before implementation |
 
-There is no separate architecture document in this branch. The Proposal describes the intended architecture; the TV2 handover and Compose/Nginx source describe the current deployment arrangement. Do not treat the report-outline PDF `../../SOA Project - 2026.pdf` as a service contract.
+There is no separate architecture document in this branch. The approved project baseline is four services and four databases; the TV2 handover and Compose/Nginx source describe the current deployment arrangement. Preserve older three-database wording in source documents as historical context. Do not treat the report-outline PDF `../../SOA Project - 2026.pdf` as a service contract.
 
 ## TV1 — Auth/User Service
 
@@ -60,7 +60,7 @@ Complete the common list first, then use this role-specific order.
 
 | Order | Document | Why you must read it | When |
 |---:|---|---|---|
-| 1 | `team-ui-ownership.md` | Confirms TV3's assigned Booking/Payment/QR work and records the unresolved scanner UI split. | Before implementation |
+| 1 | `team-ui-ownership.md` | Confirms TV3's assigned Booking/Payment/QR work, including the Owner webcam/scanner UI. | Before implementation |
 | 2 | `customer-booking-payment-tv1-tv2-tv3.md` | Describes Booking creation, payment, confirmation, history, cancellation, and Customer QR boundaries. | Before implementation |
 | 3 | `owner-admin-booking-checkin.md` | Describes Owner/Admin Booking and check-in APIs, backend ownership enforcement, and the QR/email boundaries. | Before implementation |
 | 4 | `customer-court-selection-tv2-tv3.md` and the TV2 handover | Establish the selected-slot input and Court hold/confirm/release contract; do not trust browser price or identity. | Before integration |
@@ -84,14 +84,15 @@ The [API endpoint reference](../api-endpoints.md) records TV3 routes and the sou
 
 ## Conflicts and status
 
-| Topic | What current source supports | Conflicting documentation | Status and who must confirm |
+| Topic | Current code/configuration and team decision | Older or conflicting documentation | Status / action |
 |---|---|---|---|
-| Service/database split | TV2 Compose defines Auth 8001, Court 8002, Booking 8003, Payment 8004, Gateway 8080, with a separate database per service. | Original assignment wording and older TV3 notes describe three databases or combine Payment/QR with Booking. | **PENDING TEAM CONFIRMATION** that the later four-service/four-database deployment is the adopted team baseline. TV1, TV2, TV3. |
+| Service/database split | The confirmed baseline is four services and four databases. TV2 Compose defines Auth 8001, Court 8002, Booking 8003, Payment 8004, Gateway 8080, and separate Auth, Court, Booking, and Payment databases. | Older Proposal/task-allocation wording and historical TV3 notes may describe three databases or combine Payment/QR with Booking. | **CONFIRMED TEAM DECISION.** Use four services/four databases in current-facing docs; preserve older source wording as labeled history. |
 | Service ports and browser routing | Current TV2 Compose/Nginx route `/api/v1/...` through Gateway 8080 to Auth 8001, Court 8002, Booking 8003, and Payment 8004. | `docs/tv3-backend-foundation.md` records earlier ports as historical implementation notes. The API reference and frontend guide have been reconciled to current source/config. | Source/config is clear; recheck on the branch revision used for integration. TV2 owns Gateway changes. |
 | Management Court screen routes | TV2 Court exposes `/api/v1/venues/{venue_id}/courts` and `/api/v1/courts/{court_id}/slots?date=...`; inspected Nginx routes those Court prefixes, not `/api/v1/time-slots`. | Current Management `app.js` calls `/api/v1/courts?venue_id=...` and `/api/v1/time-slots?court_id=...`. | **MISMATCH** in the inspected revisions. Coordinate route mapping between TV2 and the Management UI owner before calling those screens integrated; do not invent a replacement contract. |
 | Auth database | Auth source supports MySQL and local SQLite; TV2 Compose configures MySQL for shared deployment. | Older notes may describe one mode as the only supported mode. | MySQL is the deployment setting in Compose; local SQLite support is a development capability. TV1/TV2 confirm deployment changes. |
 | Auth session storage | Customer adapter uses shared `localStorage` keys `access_token`, `user_role`, and `user_info`; TV1 exposes `window.AUTH.getAccessToken()`. | Management client currently uses `sessionStorage["managementAccessToken"]`. | **MISMATCH** for shared Management session. TV1, TV2, and TV3 must coordinate before changing shared auth/navigation. |
-| QR camera/scanner UI | Proposal assigns QR business logic to TV3 and Owner interface to TV2; detailed task allocation assigns a TV3 Owner webcam Check-in page. | The sources place the UI boundary differently. | **PENDING TEAM CONFIRMATION**. Proposed split is recorded in `team-ui-ownership.md`; it is not an approved change. TV2 + TV3, with TV1 if shared layout/auth is affected. |
+| QR camera/scanner UI | The confirmed team assignment is TV3, including webcam/scanner UI and QR/check-in behavior. | The Proposal broadly assigns the Owner interface to TV2; the detailed task allocation names the TV3 Owner webcam Check-in page. | **CONFIRMED TEAM DECISION.** Preserve the Proposal as original wording, but do not mark scanner ownership pending. Coordinate only shared shell/Gateway integration as needed. |
+| TV3 sample environment files | Current Booking/Payment settings read shared `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `INTERNAL_TOKEN`, and service URLs through environment aliases. Their checked-in `.env.example` files still list legacy per-service JWT/internal-token names. | The examples do not match current config aliases or the agreed shared names. | **MISMATCH.** Update the TV3 examples in a separate configuration task; do not copy example values into real environments. |
 | Implementation vs verification | Source and unit/mock tests can establish local behavior only. | Some older reports summarize earlier branches and test runs. | Mark each feature `IMPLEMENTED`, `BROWSER TESTED`, and `LIVE E2E TESTED` separately, with revision and evidence. |
 
 ## Coordination rules
