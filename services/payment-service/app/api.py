@@ -68,19 +68,26 @@ def _notify_booking(payment: Payment, notification: PaymentNotification, db: Ses
             timeout=5,
         )
         response.raise_for_status()
-        booking_result = response.json() if response.content else {}
-        if booking_result.get("status") == "CONFIRMATION_PENDING":
+        if not response.content:
+            raise ValueError("Booking Service returned an empty response")
+        booking_result = response.json()
+        if not isinstance(booking_result, dict):
+            raise ValueError("Booking Service returned a non-object response")
+        booking_status = booking_result.get("status")
+        if not isinstance(booking_status, str):
+            raise ValueError("Booking Service response is missing a string status")
+        if booking_status not in {"CONFIRMATION_PENDING", "CONFIRMED", "CHECKED_IN", "CANCELLED", "EXPIRED"}:
+            raise ValueError("Booking Service returned an unsupported status")
+
+        if booking_status == "CONFIRMATION_PENDING":
             notification.status = "PENDING"
             notification.last_error = "Court confirmation is still pending"
-        elif booking_result.get("status") in {"CONFIRMED", "CHECKED_IN"}:
+        elif booking_status in {"CONFIRMED", "CHECKED_IN"}:
             notification.status = "SENT"
             notification.last_error = None
-        elif booking_result.get("status") in {"CANCELLED", "EXPIRED"}:
+        elif booking_status in {"CANCELLED", "EXPIRED"}:
             notification.status = "PENDING"
-            notification.last_error = f"Booking is {booking_result['status'].lower()}; confirmation was not acknowledged"
-        else:
-            notification.status = "PENDING"
-            notification.last_error = "Booking Service returned an unexpected result"
+            notification.last_error = f"Booking is {booking_status.lower()}; confirmation was not acknowledged"
     except (httpx.HTTPError, ValueError):
         notification.status = "PENDING"
         notification.last_error = "Booking Service notification failed"

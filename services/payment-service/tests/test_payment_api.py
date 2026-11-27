@@ -131,6 +131,82 @@ def test_booking_http_error_keeps_outbox_pending_and_retryable(client, monkeypat
         assert notification.last_error == "Booking Service notification failed"
 
 
+@pytest.mark.parametrize(
+    "response_body",
+    [
+        b"[]",                         # JSON array
+        b'"ok"',                       # JSON string
+        b"null",                       # JSON null
+        b"",                           # Empty body
+        b"{",                          # Invalid JSON
+        b"{}",                         # Missing status
+        b'{"status": 1}',              # Non-string status
+        b'{"status": "UNKNOWN"}',     # Unsupported status
+    ],
+)
+def test_malformed_booking_callback_response_keeps_payment_success_and_outbox_retryable(
+    client, monkeypatch, response_body
+):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(
+        app.api.httpx,
+        "post",
+        lambda *a, **k: httpx.Response(200, content=response_body, request=httpx.Request("POST", "http://booking")),
+    )
+
+    response = api.post(
+        f"/api/v1/payments/{payment_id}/simulate",
+        headers={"Idempotency-Key": "malformed-callback-success"},
+        json={"result": "SUCCESS"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["payment"]["status"] == "SUCCESS"
+    assert response.json()["notification_status"] == "PENDING"
+    with factory() as db:
+        assert db.get(Payment, payment_id).status == "SUCCESS"
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "PENDING"
+        assert notification.attempts == 1
+        assert notification.last_error == "Booking Service notification failed"
+
+
+def test_confirmed_booking_with_failed_email_marks_payment_callback_sent(client, monkeypatch):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(
+        app.api.httpx,
+        "post",
+        lambda *a, **k: httpx.Response(
+            200,
+            json={"status": "CONFIRMED", "email_status": "FAILED"},
+            request=httpx.Request("POST", "http://booking"),
+        ),
+    )
+
+    response = api.post(
+        f"/api/v1/payments/{payment_id}/simulate",
+        headers={"Idempotency-Key": "confirmed-email-failed"},
+        json={"result": "SUCCESS"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["payment"]["status"] == "SUCCESS"
+    assert response.json()["notification_status"] == "SENT"
+    with factory() as db:
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "SENT"
+        assert notification.attempts == 1
+        assert notification.last_error is None
+
+
 def test_success_amount_mismatch_is_rejected(client):
     api, booking, _, _ = client
     payment_id = initiate(client).json()["payment"]["id"]
