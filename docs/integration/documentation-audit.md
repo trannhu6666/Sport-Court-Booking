@@ -101,11 +101,11 @@ This documentation audit inspected the local tree and fetched TV1/TV2/TV3 refs. 
 - **QR webcam/scanner ownership:** Resolved by the team decision supplied for this documentation task: TV3 owns the Owner QR webcam/scanner UI, camera permission/error states, and QR/check-in flow. The Proposal's broader Owner-interface wording remains preserved as original source language.
 - **Service/database deployment wording:** Resolved by the team decision supplied for this documentation task: the approved baseline is four microservices and four independent databases. Older three-database/module descriptions remain historical.
 
-### Remaining verified documentation issue
+### Configuration follow-up completed
 
-- Booking and Payment checked-in `.env.example` files still advertise legacy per-service JWT/internal-token variable names, while current config reads the agreed shared `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `INTERNAL_TOKEN`. This is a TV3 configuration/documentation mismatch and requires a separate scoped configuration change; this documentation task records it without modifying config files.
+- Booking and Payment `.env.example` files previously advertised legacy per-service JWT/internal-token variable names. The TV3 configuration follow-up aligned both examples to `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `AUTH_JWT_ISSUER`, and `INTERNAL_TOKEN`; secret values remain blank placeholders.
 
-`KEEP` of the original Proposal/allocation documents preserves the source history; the current team decisions above resolve the deployment baseline and scanner assignment. No document was deleted or merged. This follow-up changed documentation only and did not start implementation work.
+`KEEP` of the original Proposal/allocation documents preserves the source history; the current team decisions above resolve the deployment baseline and scanner assignment. No document was deleted or merged. The documentation-only review did not start implementation work at that time; the later TV3 environment-example alignment is recorded separately below.
 
 ## 7. Documentation finalization update
 
@@ -114,7 +114,7 @@ This documentation audit inspected the local tree and fetched TV1/TV2/TV3 refs. 
 | Document | Decision | Finalization |
 |---|---|---|
 | `docs/integration/team-ui-ownership.md` | UPDATE | Records four services/four databases and TV3 ownership of the Owner QR webcam/scanner, permission/error behavior, QR logic, and result UI. Original Proposal wording remains cited as historical source wording. |
-| `docs/integration/README.md` | UPDATE | Removes the two resolved items from pending status, records the confirmed baseline and scanner owner, and records the stale TV3 `.env.example` names as a separate mismatch. |
+| `docs/integration/README.md` | UPDATE | Removes the two resolved items from pending status and records the confirmed baseline and scanner owner. A later TV3 configuration follow-up aligned the sample environment names. |
 | `docs/integration/owner-admin-booking-checkin.md` | UPDATE | Changes scanner ownership from pending to confirmed while keeping live authorization and browser verification untested. |
 | `docs/integration/integration-test-checklist.md` | UPDATE | Assigns scanner UI verification to TV3 and explicitly describes four independent service databases in the deployment case. Test state remains `NOT TESTED`. |
 | `docs/api-endpoints.md` | UPDATE | Aligns the internal-auth note with the confirmed shared `INTERNAL_TOKEN` name and TV2 Court handover; retained the existing local Auth/session edits. |
@@ -122,7 +122,7 @@ This documentation audit inspected the local tree and fetched TV1/TV2/TV3 refs. 
 
 ### Remaining issues and boundaries
 
-- Booking and Payment `.env.example` files still show legacy per-service JWT/internal-token variable names; current config reads the agreed shared names. This needs a separate TV3 configuration task and was not changed here.
+- Booking and Payment `.env.example` variable names now match the shared TV3 configuration; runtime deployment values and live authentication remain unverified.
 - The Management Court UI route mismatch and the Customer TV2-to-TV3 browser handoff remain documented issues; this task changed documentation only and did not alter application code.
 - Historical proposal/task-allocation wording remains intact. The confirmed team decision governs the current implementation; it does not rewrite the source documents.
 - No documentation, code, Compose, schema, or environment file was staged or committed. Existing non-documentation working-tree changes were preserved.
