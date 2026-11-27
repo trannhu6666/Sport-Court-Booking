@@ -10,7 +10,7 @@
   var page = document.body.dataset.page || "";
 
   function authBridgeAvailable() {
-    return Boolean(window.TV1_AUTH && typeof window.TV1_AUTH.getAccessToken === "function");
+    return Boolean(window.AUTH && typeof window.AUTH.getAccessToken === "function");
   }
 
   function syncCustomerMenu() {

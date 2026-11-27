@@ -5,9 +5,9 @@
   const config = { gatewayBasePath: "" };
 
   async function getAccessToken() {
-    const auth = window.TV1_AUTH;
+    const auth = window.AUTH;
     if (!auth || typeof auth.getAccessToken !== "function") {
-      throw new Error("Sign in to view your bookings. Authentication is not connected yet.");
+      throw new Error("Sign in to view your bookings. The authentication adapter is unavailable.");
     }
     const token = await auth.getAccessToken();
     if (!token || typeof token !== "string") throw new Error("Sign in to continue.");
@@ -32,6 +32,9 @@
       const error = new Error(detail);
       error.status = response.status;
       error.data = data;
+      if (response.status === 401 && window.AUTH && typeof window.AUTH.clearSession === "function") {
+        try { window.AUTH.clearSession(); } catch (_) { /* Keep the original authorization error visible. */ }
+      }
       throw error;
     }
     return data;
@@ -83,7 +86,29 @@
     element.className = authNotice ? "cb-auth-notice mb-0" : `alert alert-${kind || "info"} mb-0`;
     if (authNotice) element.setAttribute("role", "status");
     else element.setAttribute("role", "alert");
-    element.textContent = message;
+    if (authNotice) {
+      const signIn = new URL("sign-in.html", window.location.href);
+      const pathname = window.location.pathname;
+      const allowedRoutes = new Set(["/customer/my-bookings.html", "/customer/booking-detail.html", "/customer/booking-payment.html", "/customer/booking-qr.html", "/customer/checkin-success.html"]);
+      if (allowedRoutes.has(pathname)) {
+        const current = new URLSearchParams(window.location.search);
+        const allowedParams = ["/customer/booking-detail.html", "/customer/booking-qr.html", "/customer/checkin-success.html"].includes(pathname) ? ["id"] :
+          pathname === "/customer/booking-payment.html" ? ["booking_id", "payment_id", "slot_id", "vnpay_return"] : [];
+        const next = new URLSearchParams();
+        allowedParams.forEach((key) => {
+          const value = current.get(key);
+          if (key === "vnpay_return" ? value === "1" : value && /^\d+$/.test(value)) next.set(key, value);
+        });
+        signIn.searchParams.set("next", `${pathname}${next.size ? `?${next}` : ""}`);
+      }
+      const link = document.createElement("a");
+      link.href = signIn.href;
+      link.className = "ms-2 fw-semibold";
+      link.textContent = "Sign in";
+      element.replaceChildren(document.createTextNode(`${message} `), link);
+    } else {
+      element.textContent = message;
+    }
     element.hidden = false;
   }
 

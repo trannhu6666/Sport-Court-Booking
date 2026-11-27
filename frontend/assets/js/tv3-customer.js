@@ -100,7 +100,10 @@
     }
     api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(booking.id)}`).then((payment) => {
       api.text(document.querySelector("#payment-status"), `${payment.status} · ${payment.method} · ${api.money(payment.amount)}`);
-    }).catch((error) => api.text(document.querySelector("#payment-status"), error.status === 404 ? "No payment created" : "Payment status unavailable"));
+    }).catch((error) => {
+      api.text(document.querySelector("#payment-status"), error.status === 404 ? "No payment created" : "Payment status unavailable");
+      if (error.status === 401 || error.status === 403) api.showMessage(document.querySelector("#page-message"), api.apiError(error), "danger");
+    });
     if (booking.status === "CHECKED_IN") document.querySelector("#checked-in-note").hidden = false;
   }
 
@@ -290,7 +293,10 @@
           else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Payment succeeded. Your booking is awaiting court confirmation.", "warning");
           else api.showMessage(message, `Payment SUCCESS; booking status: ${booking.status}.`, "info");
           await loadBooking();
-        } catch (_) { api.showMessage(message, "Payment succeeded, but booking status is not yet available.", "warning"); }
+        } catch (error) {
+          if (error.status === 401 || error.status === 403) api.showMessage(message, api.apiError(error), "danger");
+          else api.showMessage(message, "Payment succeeded, but booking status is not yet available.", "warning");
+        }
       } else if (payment.status === "FAILED") {
         api.showMessage(message, "Payment failed. Booking status is checked separately.", "danger");
       } else if (payment.status === "PENDING") {
