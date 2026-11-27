@@ -21,7 +21,7 @@ This guide is the navigation page for TV1, TV2, and TV3. The proposal and task a
 | 4 | `team-ui-ownership.md` | Consolidated UI/backend ownership, shared frontend rules, handoffs, and the unresolved QR scanner split. | Before implementation |
 | 5 | `origin/feature/tv2-backend:team_integration_notice.md` | Agreed service ports, shared environment names, Gateway paths, and service-to-service conventions. **Not present in this branch; read it from TV2's branch.** | Before integration |
 | 6 | `../../docker-compose.yml` and `../../gateway/nginx.conf` | Actual current deployment wiring, upstreams, public prefixes, and database mounts. Inspect the same TV2 revision as the handover. | Before integration |
-| 7 | `MISSING: repository development setup and Git collaboration guide` | The root `../../README.md` currently contains only a title; it does not explain setup, branch workflow, or collaboration rules. Ask the team for the agreed setup before running shared services. | Before implementation |
+| 7 | `../../README.md` | Repository landing page links to this reading guide but does not define environment setup or shared-service run procedures. Confirm those with service owners before starting shared services. | Before implementation |
 
 There is no separate architecture document in this branch. The Proposal describes the intended architecture; the TV2 handover and Compose/Nginx source describe the current deployment arrangement. Do not treat the report-outline PDF `../../SOA Project - 2026.pdf` as a service contract.
 
@@ -52,7 +52,7 @@ Complete the common list first, then use this role-specific order.
 | 5 | `../../docker-compose.yml`, `../../gateway/nginx.conf`, and the TV2 Court route/schema/auth source | Verify actual service names, ports, path rewrites, schemas, and failure behavior for the exact branch revision. | Before integration |
 | 6 | `integration-test-checklist.md` | Covers discovery, selected-slot handoff, invalid/unavailable slots, Gateway, and cross-service tests. | Before testing |
 
-`../frontend-ui-guide.md` contains older local service ports and provisional ownership text; do not use its routing section as the current integration contract. TV2's existing Court/Gateway and UI source remains authoritative for implementation details.
+`../frontend-ui-guide.md` describes Management UI structure and current same-origin Gateway use. TV2's current Court/Gateway and UI source remains authoritative for route and schema details; the branch has not yet demonstrated the Customer discovery-to-TV3 browser handoff.
 
 ## TV3 — Booking, Payment, QR, and Email
 
@@ -65,10 +65,10 @@ Complete the common list first, then use this role-specific order.
 | 3 | `owner-admin-booking-checkin.md` | Describes Owner/Admin Booking and check-in APIs, backend ownership enforcement, and the QR/email boundaries. | Before implementation |
 | 4 | `customer-court-selection-tv2-tv3.md` and the TV2 handover | Establish the selected-slot input and Court hold/confirm/release contract; do not trust browser price or identity. | Before integration |
 | 5 | `../../services/booking-service/` and `../../services/payment-service/` source, tests, and models | Verify the actual current request/response schemas, status transitions, retry behavior, and tests. | Before integration |
-| 6 | `../api-endpoints.md` | Historical TV3 endpoint reference only: its service-port and Court-adapter sections are stale. Validate paths and schemas against current code; update this file with its owner before using it as a contract. | Before integration |
+| 6 | `../api-endpoints.md` | TV3 route reference, now reconciled against current TV3 source and TV2 Court source. Recheck it against the exact branch revisions being integrated; it does not prove live service connectivity. | Before integration |
 | 7 | `integration-test-checklist.md`, `../test-evidence.md`, and the relevant dated reports under `../` | The checklist is a plan. Reports and screenshots are dated evidence, not proof of current branch or live integration behavior. | Before testing |
 
-`../tv3-backend-foundation.md` also contains old ports, provisional JWT details, and an obsolete `hold_id` Court adapter description. Retain it as historical implementation notes; do not use those sections as current contracts.
+`../tv3-backend-foundation.md` is explicitly marked as historical implementation notes. Do not use its point-in-time ports, JWT assumptions, or old `hold_id` description as current contracts.
 
 ## Current integration references
 
@@ -80,14 +80,15 @@ Complete the common list first, then use this role-specific order.
 - [Team UI ownership and integration responsibilities](team-ui-ownership.md)
 - [Documentation audit and conflict register](documentation-audit.md)
 
-The older [API endpoint reference](../api-endpoints.md), [TV3 backend foundation notes](../tv3-backend-foundation.md), and [frontend UI guide](../frontend-ui-guide.md) remain in place because they contain useful history or implementation notes. Their conflicting sections are identified here and in the audit report; they are not current shared contracts.
+The [API endpoint reference](../api-endpoints.md) records TV3 routes and the source-verified Court adapter shape; it must be checked against the exact integration revision. The [TV3 backend foundation notes](../tv3-backend-foundation.md) are historical. The [frontend UI guide](../frontend-ui-guide.md) describes Management UI structure and same-origin Gateway calls, while the TV2 source remains authoritative for Court routes and schemas.
 
 ## Conflicts and status
 
 | Topic | What current source supports | Conflicting documentation | Status and who must confirm |
 |---|---|---|---|
 | Service/database split | TV2 Compose defines Auth 8001, Court 8002, Booking 8003, Payment 8004, Gateway 8080, with a separate database per service. | Original assignment wording and older TV3 notes describe three databases or combine Payment/QR with Booking. | **PENDING TEAM CONFIRMATION** that the later four-service/four-database deployment is the adopted team baseline. TV1, TV2, TV3. |
-| Service ports and browser routing | Current TV2 Compose/Nginx route `/api/v1/...` through Gateway 8080 to the above service names and ports. | `docs/api-endpoints.md`, `docs/frontend-ui-guide.md`, and `docs/tv3-backend-foundation.md` contain earlier port values. | Code/config is clear; stale TV3 documentation needs owner review. TV3 updates its docs; TV2 confirms shared routing. |
+| Service ports and browser routing | Current TV2 Compose/Nginx route `/api/v1/...` through Gateway 8080 to Auth 8001, Court 8002, Booking 8003, and Payment 8004. | `docs/tv3-backend-foundation.md` records earlier ports as historical implementation notes. The API reference and frontend guide have been reconciled to current source/config. | Source/config is clear; recheck on the branch revision used for integration. TV2 owns Gateway changes. |
+| Management Court screen routes | TV2 Court exposes `/api/v1/venues/{venue_id}/courts` and `/api/v1/courts/{court_id}/slots?date=...`; inspected Nginx routes those Court prefixes, not `/api/v1/time-slots`. | Current Management `app.js` calls `/api/v1/courts?venue_id=...` and `/api/v1/time-slots?court_id=...`. | **MISMATCH** in the inspected revisions. Coordinate route mapping between TV2 and the Management UI owner before calling those screens integrated; do not invent a replacement contract. |
 | Auth database | Auth source supports MySQL and local SQLite; TV2 Compose configures MySQL for shared deployment. | Older notes may describe one mode as the only supported mode. | MySQL is the deployment setting in Compose; local SQLite support is a development capability. TV1/TV2 confirm deployment changes. |
 | Auth session storage | Customer adapter uses shared `localStorage` keys `access_token`, `user_role`, and `user_info`; TV1 exposes `window.AUTH.getAccessToken()`. | Management client currently uses `sessionStorage["managementAccessToken"]`. | **MISMATCH** for shared Management session. TV1, TV2, and TV3 must coordinate before changing shared auth/navigation. |
 | QR camera/scanner UI | Proposal assigns QR business logic to TV3 and Owner interface to TV2; detailed task allocation assigns a TV3 Owner webcam Check-in page. | The sources place the UI boundary differently. | **PENDING TEAM CONFIRMATION**. Proposed split is recorded in `team-ui-ownership.md`; it is not an approved change. TV2 + TV3, with TV1 if shared layout/auth is affected. |
