@@ -11,10 +11,9 @@
   var bookingDate = "";
   var bookingStatus = "";
   var bookingVenueId = "";
-  var ownerBookingVenueIds = [];
-  var ownerBookingsState = { status: "idle", data: [], error: "" };
+  var ownerBookingsState = { status: "idle", data: [], error: "", hasMore: false };
   var ownerBookingsRequestId = 0;
-  var ownerBookingCompletionPending = false;
+  var ownerBookingPageSize = 50;
   var venueSearch = "";
   var courtSearch = "";
   var sportSearch = "";
@@ -1018,14 +1017,7 @@
         stats("admin-bookings", demoBookingStats()) + panel("All bookings", '<div class="toolbar admin-filter-toolbar" data-filter-toolbar><input class="form-control" type="search" data-table-search data-admin-search placeholder="Search booking, customer or venue" aria-label="Search bookings"><select class="form-select" data-status-filter aria-label="Filter booking status"><option value="">All statuses</option><option>Confirmed</option><option>Checked in</option><option>Pending</option><option>Completed</option><option>Cancelled</option></select><button class="btn btn-outline-secondary" type="button" data-filter-reset>Reset filters</button></div>' + table(["Booking ID", "Customer", "Venue", "Court", "Start time", "Amount", "Status"], adminRows) + '<div class="table-foot" data-filter-count>Showing ' + adminRows.length + ' records</div>', "Admin sample screen; search and status filters affect only these fictional rows");
     }
     if (dataMode !== "demo") {
-      var venueOptions = ownerBookingVenueIds.map(function (id) {
-        return '<option value="' + esc(id) + '" ' + (bookingVenueId === String(id) ? "selected" : "") + '>Venue #' + esc(id) + '</option>';
-      }).join("");
-      var apiToolbar = '<div class="toolbar booking-filter-toolbar"><input class="form-control" type="search" data-booking-search value="' + esc(bookingSearch) + '" placeholder="Search booking, user, venue or court ID" aria-label="Search booking details">' +
-        '<select class="form-select" data-booking-venue aria-label="Filter by venue"><option value="">All venues</option>' + venueOptions + '</select>' +
-        calendarPickerMarkup("booking-filter", "Filter booking date", bookingDate) + '<select class="form-select" data-booking-status aria-label="Filter booking status"><option value="">All statuses</option>' +
-        ["PENDING", "CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED", "EXPIRED"].map(function (status) { return '<option value="' + status + '" ' + (bookingStatus === status ? "selected" : "") + '>' + status + '</option>'; }).join("") +
-        '</select><button class="btn btn-outline-secondary" type="button" data-booking-clear>Clear filters</button></div>';
+      var apiToolbar = '<div class="toolbar booking-filter-toolbar"><label class="visually-hidden" for="owner-booking-search">Search bookings</label><input id="owner-booking-search" class="form-control" type="search" data-booking-search value="' + esc(bookingSearch) + '" placeholder="Search booking, customer, venue or court ID" aria-label="Search booking details"><button class="btn btn-outline-secondary" type="button" data-booking-clear>Clear search</button></div>';
       var bookingRefreshAction = '<div class="page-heading-actions booking-header-actions"><button class="btn btn-outline-secondary" type="button" data-booking-retry ' + (ownerBookingsState.status === "loading" ? "disabled" : "") + '><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button></div>';
       var apiContent = "";
       if (ownerBookingsState.status === "idle" || ownerBookingsState.status === "loading") {
@@ -1034,12 +1026,11 @@
         apiContent = '<div class="panel-body"><div class="alert alert-danger mb-0" role="alert">' + esc(ownerBookingErrorMessage(ownerBookingsState.error)) + ' <button class="btn btn-sm btn-outline-danger ms-2" type="button" data-booking-retry>Retry</button></div></div>';
       } else {
         var apiBookings = filteredOwnerBookings();
-        if (!ownerBookingsState.data.length) {
-          var filtersActive = bookingVenueId || bookingDate || bookingStatus;
-          apiContent = '<div class="panel-body text-secondary" role="status">' + (filtersActive ? "No bookings match these filters." : "No bookings are available for your venues.") + '</div>';
-        } else apiContent = '<div class="table-wrap booking-list-table-wrap"><table class="table booking-list-table"><thead><tr><th>Booking ID</th><th>User ID</th><th>Venue</th><th>Court</th><th>Date</th><th>Time</th><th>Total amount</th><th>Status</th><th>Actions</th></tr></thead><tbody id="owner-booking-rows" aria-live="polite">' + ownerBookingRowsMarkup(apiBookings) + '</tbody></table></div><div class="table-foot" data-booking-count>Showing ' + apiBookings.length + ' of ' + ownerBookingsState.data.length + ' bookings</div>';
+        if (!apiBookings.length) {
+          apiContent = '<div class="panel-body text-secondary" role="status">' + (ownerBookingsState.data.length ? "No bookings match your search." : "No bookings are available for your venues.") + '</div>';
+        } else apiContent = '<div class="table-wrap booking-list-table-wrap"><table class="table booking-list-table"><thead><tr><th>Booking ID</th><th>User ID</th><th>Venue</th><th>Court</th><th>Date</th><th>Time</th><th>Total amount</th><th>Status</th><th>Actions</th></tr></thead><tbody id="owner-booking-rows" aria-live="polite">' + ownerBookingRowsMarkup(apiBookings) + '</tbody></table></div><div class="table-foot" data-booking-count>Showing ' + apiBookings.length + ' loaded bookings</div>' + (ownerBookingsState.hasMore ? '<div class="panel-body text-center"><button class="btn btn-outline-secondary" type="button" data-booking-load-more>Load more bookings</button></div>' : '');
       }
-      return heading(active, bookingRefreshAction) + bookingModeNotice() + panel("Owner bookings", apiToolbar + apiContent, "Manage court reservations", "", "calendar-panel-card");
+      return heading(active, bookingRefreshAction) + bookingModeNotice() + panel("Owner bookings", apiToolbar + apiContent, "Manage court reservations · date and status filters are unavailable in the current API", "", "calendar-panel-card");
     }
     var filtered = filteredDemoBookings();
     var body = '<div class="toolbar booking-filter-toolbar"><input class="form-control" type="search" data-booking-search value="' + esc(bookingSearch) + '" placeholder="Search booking ID or customer" aria-label="Search booking ID or customer">' +
@@ -1056,24 +1047,22 @@
         (!bookingDate || booking.date === bookingDate) && (!bookingStatus || booking.status === bookingStatus);
     });
   }
-  function loadOwnerBookings() {
+  function loadOwnerBookings(loadMore) {
     if (dataMode === "demo" || !authUser || authUser.role !== "OWNER") return Promise.resolve([]);
+    var append = loadMore === true;
     var requestId = ++ownerBookingsRequestId;
-    ownerBookingsState = { status: "loading", data: ownerBookingsState.data, error: "" };
+    var offset = append ? ownerBookingsState.data.length : 0;
+    ownerBookingsState = { status: "loading", data: append ? ownerBookingsState.data : [], error: "", hasMore: append && ownerBookingsState.hasMore };
     render();
-    return window.OwnerBookingsApi.list({ venue_id: bookingVenueId, date: bookingDate, status: bookingStatus }).then(function (bookings) {
+    return window.OwnerBookingsApi.list({ offset: offset, limit: ownerBookingPageSize }).then(function (bookings) {
       if (!Array.isArray(bookings)) throw new Error("The booking list could not be read.");
       if (requestId !== ownerBookingsRequestId) return [];
-      bookings.forEach(function (booking) {
-        if (booking && Number.isInteger(Number(booking.venue_id)) && !ownerBookingVenueIds.includes(Number(booking.venue_id))) ownerBookingVenueIds.push(Number(booking.venue_id));
-      });
-      ownerBookingVenueIds.sort(function (left, right) { return left - right; });
-      ownerBookingsState = { status: "loaded", data: bookings, error: "" };
+      ownerBookingsState = { status: "loaded", data: append ? ownerBookingsState.data.concat(bookings) : bookings, error: "", hasMore: bookings.length === ownerBookingPageSize };
       render();
-      return bookings;
+      return ownerBookingsState.data;
     }).catch(function (error) {
       if (requestId === ownerBookingsRequestId) {
-        ownerBookingsState = { status: "error", data: [], error: error };
+        ownerBookingsState = { status: "error", data: ownerBookingsState.data, error: error, hasMore: ownerBookingsState.hasMore };
         render();
       }
       return [];
@@ -1083,8 +1072,7 @@
     var query = bookingSearch.trim().toLowerCase();
     return ownerBookingsState.data.filter(function (booking) {
       var text = [booking.id, booking.customer_id, booking.venue_id, booking.court_id, booking.slot_id, booking.court_name].join(" ").toLowerCase();
-      var day = String(booking.start_time || "").slice(0, 10);
-      return (!query || text.indexOf(query) >= 0) && (!bookingVenueId || String(booking.venue_id) === String(bookingVenueId)) && (!bookingStatus || booking.status === bookingStatus) && (!bookingDate || day === bookingDate);
+      return !query || text.indexOf(query) >= 0;
     });
   }
   function ownerBookingRowsMarkup(bookings) {
@@ -1131,6 +1119,7 @@
     if (status === 404) return "Booking was not found or is outside your Owner access.";
     if (status === 409) return "Booking is no longer in a state that allows this action.";
     if (status === 422) return "The booking filters or request are invalid. Check them and try again.";
+    if (status === 503 && /ownership/i.test(String(error.detail || ""))) return "Owner booking access is pending server-side venue ownership integration. The Booking Service has not enabled this view yet.";
     if (status === 503) return "Booking information is temporarily unavailable.";
     if (status === 504) return "This request took too long. Try again.";
     if (status === 0) return "Could not connect. Try again in a moment.";
@@ -1144,43 +1133,13 @@
       toast(ownerBookingErrorMessage(error));
     });
   }
-  function refreshOwnerBookingAfterCompletion(bookingId) {
-    return loadOwnerBookings().then(function () {
-      return window.OwnerBookingsApi.detail(bookingId);
-    }).then(function (booking) {
-      bookingDetail(booking);
-    });
-  }
-  function completeOwnerBooking(booking, button) {
-    if (!booking || booking.status !== "CHECKED_IN") {
-      toast("Only CHECKED_IN bookings can be completed.");
-      return;
-    }
-    if (ownerBookingCompletionPending) return;
-    if (!window.confirm("Complete booking " + booking.id + "?")) return;
-    ownerBookingCompletionPending = true;
-    if (button) { button.disabled = true; button.textContent = "Completing..."; }
-    window.OwnerBookingsApi.complete(booking.id).then(function () {
-      toast("Booking completed.");
-      return refreshOwnerBookingAfterCompletion(booking.id);
-    }).catch(function (error) {
-      toast(ownerBookingErrorMessage(error));
-      if (error && error.status === 409) {
-        loadOwnerBookings().then(function () {
-          return window.OwnerBookingsApi.detail(booking.id);
-        }).then(bookingDetail).catch(function () {});
-      }
-    }).finally(function () {
-      ownerBookingCompletionPending = false;
-      if (currentRoute() === "owner-bookings" && dataMode !== "demo") render();
-    });
-  }
   function formatBookingAmount(value) {
     return new Intl.NumberFormat("en-US", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(value);
   }
   function statusBadge(status) {
-    var styles = { PENDING: "warning", CONFIRMED: "", CHECKED_IN: "", COMPLETED: "", CANCELLED: "danger", EXPIRED: "danger", SUCCESS: "", FAILED: "danger" };
-    return '<span class="badge-soft ' + (styles[status] || "neutral") + '">' + esc(status) + '</span>';
+    var styles = { PENDING_PAYMENT: "warning", CONFIRMATION_PENDING: "warning", CONFIRMED: "", CHECKED_IN: "", COMPLETED: "", CANCELLED: "danger", EXPIRED: "danger", SUCCESS: "", FAILED: "danger" };
+    var value = status || "UNKNOWN";
+    return '<span class="badge-soft ' + (styles[value] || "neutral") + '" aria-label="Booking status: ' + esc(value.replace(/_/g, " ")) + '">' + esc(value.replace(/_/g, " ")) + '</span>';
   }
   function bookingDetail(booking) {
     var apiBooking = dataMode !== "demo";
@@ -2177,6 +2136,9 @@
     document.querySelectorAll("[data-booking-retry]").forEach(function (button) {
       button.addEventListener("click", loadOwnerBookings);
     });
+    document.querySelectorAll("[data-booking-load-more]").forEach(function (button) {
+      button.addEventListener("click", function () { loadOwnerBookings(true); });
+    });
     var bookingRowsHost = document.getElementById("owner-booking-rows");
     if (bookingRowsHost) bookingRowsHost.addEventListener("click", function (event) {
       var detailButton = event.target.closest("[data-booking-detail]");
@@ -2188,10 +2150,6 @@
         } else loadOwnerBookingDetail(detailButton.dataset.bookingDetail);
       } else if (completeButton) {
         if (dataMode === "demo") completeDemoBooking(completeButton.dataset.bookingComplete);
-        else {
-          var apiBooking = ownerBookingsState.data.find(function (item) { return String(item.id) === completeButton.dataset.bookingComplete; });
-          if (apiBooking) completeOwnerBooking(apiBooking, completeButton);
-        }
       }
     });
     var scannerStart = document.querySelector("[data-scanner-start]");
