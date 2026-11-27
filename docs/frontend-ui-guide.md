@@ -15,30 +15,26 @@ The UI's role-based page routes are internal hash routes, so each menu item reso
 
 | Area | Primary files | Integration boundary |
 |---|---|---|
-| TV1 Auth | `frontend/management/assets/js/api.js`, Auth integration configuration | Sign-in and `/api/v1/users/me` are provisional until TV1 confirms the endpoint, JWT format and session handoff. Do not add a demo login or client-side role override. |
-| TV2 Court | `frontend/management/assets/js/app.js`, `frontend/management/assets/js/api.js` | Original venue, court and schedule UI remains present. Requests target the provisional Court base URL on port 8003 and show service errors when unavailable. Confirm routes and ownership behavior with TV2 before enabling writes. |
-| TV3 Booking/Payment | `frontend/management/assets/js/owner-bookings-api.js`, `owner-checkin-api.js`, `admin-api.js`, and `app.js` | Owner booking/revenue and Admin booking/check-in audit use the routes in API Contract v2. Booking service enforces JWT role and ownership. |
-| Customer | `frontend/customer*.html`, `frontend/customer/`, `frontend/assets/js/tv3-*`, `frontend/assets/css/` | Separate responsive customer website. Court discovery remains empty until a real Court API is available; customer forms do not request slot or hold IDs. |
+| TV1 Auth | `frontend/management/assets/js/api.js`, Auth integration configuration | Management calls Auth routes through the same-origin Gateway. Its token remains in `sessionStorage["managementAccessToken"]`, separate from the Customer adapter's localStorage session; coordinate before unifying session behavior. Do not add a demo login or client-side role override. |
+| TV2 Court | `frontend/management/assets/js/app.js`, `frontend/management/assets/js/api.js` | Management requests use `/api/v1/...` paths through the Gateway. TV2's current Compose maps Court to `court-service:8002`; confirm route behavior against TV2 source before enabling writes. |
+| TV3 Booking/Payment | `frontend/management/assets/js/owner-bookings-api.js`, `owner-checkin-api.js`, `admin-api.js`, and `app.js` | Owner booking/revenue and Admin booking/check-in audit use the routes in API Contract v2. Booking derives Owner identity from the authenticated principal and verifies venue ownership through Court. |
+| Customer | `frontend/customer*.html`, `frontend/customer/`, `frontend/assets/js/tv3-*`, `frontend/assets/css/` | Separate responsive customer website. TV2 owns discovery and slot selection; TV3 Checkout consumes the selected slot ID. The inspected TV2 branch has API routes but no completed discovery-to-TV3 browser handoff; see the [TV2–TV3 handoff guide](integration/customer-court-selection-tv2-tv3.md). |
 
 Keep new reusable Owner/Admin pages inside the existing SPA unless a route must be independently addressable. Keep Customer layout and navigation separate. Do not copy reference-project demo records or write operations.
 
 ## API routing
 
-`frontend/management/assets/js/config.js` contains local development defaults only:
+`frontend/management/assets/js/config.js` sets `gatewayBasePath` to an empty same-origin prefix by default. `frontend/management/assets/js/api.js` and its feature clients call relative `/api/v1/...` paths; with the TV2 Gateway serving the frontend, the browser uses Nginx on port 8080. Compose upstreams are Auth `auth-service:8001`, Court `court-service:8002`, Booking `booking-service:8003`, and Payment `payment-service:8004`. The management session storage remains distinct from the Customer adapter, so shared sign-in behavior still needs coordination. Source inspection does not establish a browser or live Gateway test.
 
-- Auth: `http://localhost:8000`
-- Booking: `http://localhost:8001`
-- Payment: `http://localhost:8002`
-- Court (provisional TV2): `http://localhost:8003`
-
-The management request adapter routes Auth, Court and TV3 paths to their service. The frontend still needs the confirmed TV1 authentication/session contract and allowed CORS or an approved gateway before cross-service browser requests can be considered integrated. These defaults are not production configuration.
+The current Management Court screens still call `GET /api/v1/courts?venue_id=...` and `GET /api/v1/time-slots?court_id=...` from `frontend/management/assets/js/app.js`. The inspected TV2 public Court router instead provides venue courts at `/api/v1/venues/{venue_id}/courts` and slots at `/api/v1/courts/{court_id}/slots?date=...`; the inspected Nginx Court location does not include `time-slots`. These Management requests therefore do not map to the inspected Court routes/Gateway location. TV2 and the owner of the Management screen should coordinate the route mapping before claiming those Court pages are integrated.
 
 Implemented TV3 page requests:
 
 - Owner bookings: `GET /api/v1/owner/bookings`.
-- Owner booking detail: `GET /api/v1/bookings/{id}`; remains fail-closed if the backend has no Owner ownership adapter.
+- Owner booking detail: `GET /api/v1/bookings/{id}`; the backend verifies the Owner's venue through Court and fails closed if verification is unavailable.
 - Owner check-in: `POST /api/v1/owner/check-ins`; the Owner supplies the managed venue ID and the service verifies ownership. The UI never treats a local state change as check-in success.
-- Owner revenue: `GET /api/v1/owner/revenue`; the server verifies venue ownership and returns confirmed revenue. Missing ownership configuration returns an unavailable state.
+- Owner bookings: the server discovers candidate venue IDs from Booking rows, verifies each distinct venue with Court, then paginates only positively verified bookings. A Court verification error other than venue-not-found fails the request safely.
+- Owner revenue: `GET /api/v1/owner/revenue`; the server verifies venue ownership and returns confirmed revenue. Missing ownership configuration or an unavailable verification service returns an error state.
 - Admin bookings: `GET /api/v1/admin/bookings` and detail `GET /api/v1/bookings/{id}`.
 - Admin check-in audit: `GET /api/v1/admin/check-ins` with result, date and pagination filters. QR token/hash fields are not rendered.
 

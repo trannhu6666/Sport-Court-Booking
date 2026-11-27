@@ -134,6 +134,6 @@ Screenshots and sanitized Network request/response evidence should omit JWTs, in
 - The TV2 branch source inspected has the Court APIs and Gateway routing, but no populated Customer discovery page or bridge call. TV2 must implement and connect its UI.
 - The venue search API has no pagination. Venue detail can include non-active courts; the UI must filter by status.
 - Availability can change after it is displayed. Court's hold response is the final authority; a conflict requires the Customer to select another slot.
-- `docs/api-endpoints.md` still contains older service ports and an older proposed Booking–Court internal route description. Do not use those stale entries to replace the current TV2 handover/source contract; reconcile the documentation in its own reviewed change.
+- `docs/api-endpoints.md` has been reconciled with current TV2 Compose, Gateway, Court source, and TV3 source. Recheck both documents against the exact revisions being integrated; neither static review nor mocked tests establish live connectivity.
 - Static source inspection is complete. Browser verification, live Gateway/API testing, and end-to-end Booking–Court testing remain pending.
 - Confirm with TV2 that their page loads the bridge at the documented path and calls the exact `TV3Navigation.startBookingForSlot(slot.id)` export. Confirm how the team will capture sanitized integration evidence.

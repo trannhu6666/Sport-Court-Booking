@@ -1,5 +1,7 @@
 # TV3 Booking and Payment Core
 
+> **Historical implementation notes — not the current integration contract.** This document records an earlier TV3 implementation state. Its port assignments, provisional JWT assumptions, `hold_id` Court API description, and ownership-integration blockers have been superseded by current source and team references. Use [the API endpoint reference](api-endpoints.md), [the TV2–TV3 Customer handoff](integration/customer-court-selection-tv2-tv3.md), [the shared integration guide](integration/README.md), and the TV2 `team_integration_notice.md` on `feature/tv2-backend` for current contracts. Dated test and schema observations below remain historical evidence only; verify them again before relying on them.
+
 Status: Task 03 adds Booking QR check-in and confirmation email on top of the Task 02 core. Each microservice owns an independent MySQL database:
 
 | Service | Owner | Database |
