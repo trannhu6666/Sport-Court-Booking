@@ -50,6 +50,7 @@
     },
     getUser: function (id) { return window.CourtApi.get("/api/v1/admin/users/" + encodeURIComponent(id)); },
     setUserActive: function (id, active) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/status", { is_active: !!active }); },
+    setUserRole: function (id, role) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/role", { role: role }); },
     listBookings: listBookings,
     getBooking: function (id) { return window.CourtApi.get("/api/v1/bookings/" + encodeURIComponent(id)); },
     listCheckins: listCheckins

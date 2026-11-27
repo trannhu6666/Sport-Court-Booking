@@ -22,7 +22,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
-ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv(
     "AUTH_DATABASE_URL", "mysql+pymysql://root:rootpassword@127.0.0.1:3307/auth_db"

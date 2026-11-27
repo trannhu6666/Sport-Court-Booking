@@ -1658,13 +1658,14 @@
   }
   function peoplePage() {
     if (dataMode !== "demo") {
-      var apiToolbar = '<div class="toolbar admin-filter-toolbar"><input class="form-control" type="search" data-admin-user-q value="' + esc(adminUsersFilters.q) + '" placeholder="Search name or email" aria-label="Search users"><select class="form-select" data-admin-user-role aria-label="Filter role"><option value="">All roles</option>' + ["USER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (adminUsersFilters.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><select class="form-select" data-admin-user-active aria-label="Filter account status"><option value="">All statuses</option><option value="true" ' + (adminUsersFilters.is_active === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (adminUsersFilters.is_active === "false" ? "selected" : "") + '>Inactive</option></select></div>';
+      var apiToolbar = '<div class="toolbar admin-filter-toolbar"><input class="form-control" type="search" data-admin-user-q value="' + esc(adminUsersFilters.q) + '" placeholder="Search name or email" aria-label="Search users"><select class="form-select" data-admin-user-role aria-label="Filter role"><option value="">All roles</option>' + ["CUSTOMER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (adminUsersFilters.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><select class="form-select" data-admin-user-active aria-label="Filter account status"><option value="">All statuses</option><option value="true" ' + (adminUsersFilters.is_active === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (adminUsersFilters.is_active === "false" ? "selected" : "") + '>Inactive</option></select></div>';
       var usersContent = adminListState(adminUsersState);
       if (adminUsersState.status === "loaded" && adminUsersState.data.items.length) {
         var userRows = adminUsersState.data.items.map(function (user) {
           var isSelf = Number(user.id) === Number(authUser.id);
           var statusAction = isSelf ? '<button class="btn btn-sm btn-outline-secondary" disabled title="You cannot change your own account status">Current account</button>' : '<button class="btn btn-sm ' + (user.is_active ? "btn-outline-danger" : "btn-outline-success") + '" type="button" data-admin-user-status data-user-id="' + esc(user.id) + '" data-active="' + String(!!user.is_active) + '">' + (user.is_active ? "Deactivate" : "Activate") + '</button>';
-          return '<tr><td>' + esc(user.id) + '</td><td class="table-primary-text">' + esc(user.full_name) + '</td><td>' + esc(user.email) + '</td><td>' + esc(user.role) + '</td><td>' + (user.is_active ? badge("Active") : badge("Inactive")) + '</td><td>' + esc(user.created_at || "—") + '</td><td class="table-actions"><div class="table-action-group"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-user-detail="' + esc(user.id) + '">Details</button>' + statusAction + '</div></td></tr>';
+          var roleAction = '<select class="form-select form-select-sm" data-admin-user-role-value data-user-id="' + esc(user.id) + '" aria-label="Role for ' + esc(user.email) + '" ' + (isSelf ? 'disabled' : '') + '>' + ["CUSTOMER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (user.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><button class="btn btn-sm btn-outline-primary" type="button" data-admin-user-role-save data-user-id="' + esc(user.id) + '" ' + (isSelf ? 'disabled' : '') + '>Save role</button>';
+          return '<tr><td>' + esc(user.id) + '</td><td class="table-primary-text">' + esc(user.full_name) + '</td><td>' + esc(user.email) + '</td><td>' + esc(user.role) + '</td><td>' + (user.is_active ? badge("Active") : badge("Inactive")) + '</td><td>' + esc(user.created_at || "—") + '</td><td class="table-actions"><div class="table-action-group"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-user-detail="' + esc(user.id) + '">Details</button>' + statusAction + roleAction + '</div></td></tr>';
         }).join("");
         usersContent = '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>' + userRows + '</tbody></table></div>' + adminPagination("users", adminUsersState.data);
       }
@@ -2146,7 +2147,18 @@
           }).catch(function (error) { toast(adminApiErrorMessage(error, "status")); }).finally(function () { button.disabled = false; });
         }
         if (nextActive) saveStatus();
-        else showActionConfirmation("Deactivate account", "This prevents new login. Existing tokens may remain valid until they expire.", "Deactivate", saveStatus);
+        else showActionConfirmation("Deactivate account", "This prevents new login and immediately revokes the account's active tokens.", "Deactivate", saveStatus);
+      });
+    });
+    document.querySelectorAll("[data-admin-user-role-save]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var select = document.querySelector('[data-admin-user-role-value][data-user-id="' + button.dataset.userId + '"]');
+        if (!select) return;
+        button.disabled = true;
+        window.AdminManagementApi.setUserRole(button.dataset.userId, select.value).then(function () {
+          toast("Account role updated.");
+          return loadAdminPage("users", adminUsersFilters);
+        }).catch(function (error) { toast(adminApiErrorMessage(error, "role")); }).finally(function () { button.disabled = false; });
       });
     });
     var bookingSearchInput = document.querySelector("[data-booking-search]");
