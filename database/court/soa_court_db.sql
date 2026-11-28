@@ -79,11 +79,62 @@ INSERT IGNORE INTO sports_categories (id, name, status) VALUES
 (5, 'Basketball', 'ACTIVE');
 
 INSERT IGNORE INTO venues (id, owner_id, name, status, address) VALUES
-(1, 2, 'Saigon Sports Arena', 'ACTIVE', '19 Nguyen Huu Tho, Tan Phong, District 7, Ho Chi Minh City'),
-(2, 2, 'Greenfield Sports Complex', 'ACTIVE', '245 Vo Van Ngan, Thu Duc, Ho Chi Minh City');
+(1, 3, 'Saigon Sports Arena', 'ACTIVE', '19 Nguyen Huu Tho, Tan Phong, District 7, Ho Chi Minh City'),
+(2, 3, 'Greenfield Sports Complex', 'ACTIVE', '245 Vo Van Ngan, Thu Duc, Ho Chi Minh City');
+
+-- Repair only the two known demo venues from the old seed mapping (Customer ID 2).
+-- Do not change ownership for other venues or rows with different names.
+UPDATE venues
+SET owner_id = 3, updated_at = CURRENT_TIMESTAMP
+WHERE (id = 1 AND name = 'Saigon Sports Arena' AND owner_id = 2)
+   OR (id = 2 AND name = 'Greenfield Sports Complex' AND owner_id = 2);
 
 INSERT IGNORE INTO courts (id, venue_id, sport_category_id, name, price_per_hour, status) VALUES
 (1, 1, 1, 'Badminton Court 1', 120000.00, 'ACTIVE'),
 (2, 1, 1, 'Badminton Court 2', 120000.00, 'ACTIVE'),
 (3, 1, 4, 'Pickleball Court 1', 150000.00, 'ACTIVE'),
 (4, 2, 2, 'Football Pitch 5v5', 300000.00, 'ACTIVE');
+
+-- Seed tomorrow's local (Asia/Ho_Chi_Minh) slots for the four known demo courts.
+-- The overlap checks preserve any existing user-created schedule and make reruns idempotent.
+INSERT INTO time_slots (court_id, slot_date, start_time, end_time, status, version)
+SELECT c.id,
+       DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY),
+       '09:00:00', '10:00:00', 'AVAILABLE', 1
+FROM courts c
+JOIN venues v ON v.id = c.venue_id
+WHERE c.id BETWEEN 1 AND 4
+  AND c.status = 'ACTIVE'
+  AND v.status = 'ACTIVE'
+  AND ((c.id = 1 AND c.name = 'Badminton Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 2 AND c.name = 'Badminton Court 2' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 3 AND c.name = 'Pickleball Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 4 AND c.name = 'Football Pitch 5v5' AND v.id = 2 AND v.name = 'Greenfield Sports Complex'))
+  AND NOT EXISTS (
+      SELECT 1 FROM time_slots existing
+      WHERE existing.court_id = c.id
+        AND existing.slot_date = DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY)
+        AND existing.start_time < '10:00:00'
+        AND existing.end_time > '09:00:00'
+  );
+
+INSERT INTO time_slots (court_id, slot_date, start_time, end_time, status, version)
+SELECT c.id,
+       DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY),
+       '10:00:00', '11:00:00', 'AVAILABLE', 1
+FROM courts c
+JOIN venues v ON v.id = c.venue_id
+WHERE c.id BETWEEN 1 AND 4
+  AND c.status = 'ACTIVE'
+  AND v.status = 'ACTIVE'
+  AND ((c.id = 1 AND c.name = 'Badminton Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 2 AND c.name = 'Badminton Court 2' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 3 AND c.name = 'Pickleball Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 4 AND c.name = 'Football Pitch 5v5' AND v.id = 2 AND v.name = 'Greenfield Sports Complex'))
+  AND NOT EXISTS (
+      SELECT 1 FROM time_slots existing
+      WHERE existing.court_id = c.id
+        AND existing.slot_date = DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY)
+        AND existing.start_time < '11:00:00'
+        AND existing.end_time > '10:00:00'
+  );

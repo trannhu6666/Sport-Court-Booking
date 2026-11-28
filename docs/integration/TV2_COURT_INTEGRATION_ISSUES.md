@@ -158,18 +158,17 @@ Phần này cập nhật các kết luận “chưa live test” ở những m�
 | Kiểm thử | `docker compose config --quiet` PASS; probe TCP PASS; bốn DB healthy. Tái tạo DB containers với đúng bốn volume hiện có, sau đó khởi động lại Auth và Court khi DB đã healthy; cả hai `/health` trả HTTP 200. Không xóa volume hoặc chạy lại migration. |
 | Trạng thái | Đã sửa cấu hình và kiểm tra runtime. |
 
-### 12.2 Court seed owner ID không khớp Auth demo Owner — cần TV1/TV2 xác nhận
+### 12.2 Court seed owner ID không khớp Auth demo Owner — đã xử lý trong Phase 1
 
 | Nội dung | Mô tả |
 |---|---|
-| Vấn đề | Venue seed của Court có `owner_id=2`; Auth demo users cấp ID 2 cho CUSTOMER và ID 3 cho OWNER. Token Owner hợp lệ không thấy các venue seed đó. |
-| Phần phụ trách | Phối hợp TV1–TV2; Auth cấp user IDs, Court giữ `owner_id` trong seed. |
-| File liên quan | `database/auth/002_seed_demo_users.sql`, `database/court/soa_court_db.sql`, Court Owner API. |
-| Nguyên nhân | Các seed độc lập giả định cùng user ID nhưng không đồng bộ thứ tự/ID. |
-| Ảnh hưởng | Owner đăng nhập bằng tài khoản demo thấy danh sách venue rỗng và không thể quản lý venue Court seed; xác minh ownership cũng đúng là false với Owner ID 3. |
-| Hướng xử lý | TV1/TV2 cần chốt ID mapping cho dữ liệu demo. Không đổi seed Court/Auth hoặc bỏ qua kiểm tra ownership trong Task 4. Owner ID 3 tạo venue mới qua API thành công. |
-| Kiểm thử | Auth login trả ADMIN ID 1, CUSTOMER ID 2, OWNER ID 3; `GET /api/v1/owner/venues` cho Owner seed trả 200 với danh sách rỗng. Venue do Owner tạo qua API được Owner list và Booking ownership gateway xác nhận. |
-| Trạng thái | Chờ TV1/TV2 thống nhất; không sửa dữ liệu hay nguồn TV1/TV2. |
+| Vấn đề ban đầu | Court seed gán hai venue demo cho `owner_id=2`, là Customer; Auth demo Owner hiện có ID 3. |
+| Phần phụ trách | Court seed (TV2) dùng ID do Auth (TV1) cấp; không thay đổi Auth hoặc bỏ qua kiểm tra ownership. |
+| Nguyên nhân | Seed Court cũ giả định sai ID của Owner. |
+| Ảnh hưởng ban đầu | Owner không thấy các venue demo; ownership gateway xác minh Owner ID 3 là false. |
+| Cách sửa | Court seed dùng Owner ID 3 và sửa đúng hai dòng demo cũ khi ID, tên và owner ID trùng giá trị đã xác minh. Không cập nhật venue khác. |
+| Kiểm thử | Read-only query xác nhận Auth ID 1/2/3 lần lượt là Admin/Customer/Owner. Court seed chạy hai lần trên volume hiện hữu; hai venue demo có owner ID 3, không có slot trùng. Qua Gateway: Auth `users/me` 200 với token tổng hợp ngắn hạn đã được Auth kiểm tra DB; Owner venues 200, Customer Owner/Admin routes 403, Admin venues 200; public search/detail/slot 200 với hai slot AVAILABLE cho ngày kế tiếp. Đăng nhập bằng mật khẩu demo thật chưa kiểm tra trong lượt này. |
+| Trạng thái | Đã xử lý và kiểm tra trên volume hiện hữu ngày 29/11/2026; giữ lại lịch sử lỗi ban đầu. |
 
 ### 12.3 Luồng live Auth–Court–Booking–Payment
 

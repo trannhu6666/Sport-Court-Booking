@@ -19,7 +19,7 @@ Use `docker compose down` to stop the stack while retaining its volumes. The ser
 
 ## Demo accounts and troubleshooting
 
-Auth demo users are owned and seeded by TV1. Use credentials supplied by the team; do not add passwords or tokens to this repository. Optional Admin seed identity settings are listed in `.env.example`. The Court seed venue owner ID currently does not match the demo Owner identity; this unresolved mapping is recorded in [the integration issue report](docs/integration/TV2_COURT_INTEGRATION_ISSUES.md), so a demo Owner may correctly see no seeded venues until TV1/TV2 agree on the mapping.
+Auth demo users are owned and seeded by TV1. The current initialized database maps Admin/Customer/Owner to IDs 1/2/3; Court demo venues use Owner ID 3. Use credentials supplied by the team; do not add passwords or tokens to this repository. Optional Admin seed identity settings are listed in `.env.example`. See [Seed Data setup](docs/setup/SEED_DATA.md) for seed ownership, idempotency, and safe refresh instructions.
 
 If a service is unhealthy, inspect `docker compose ps` and then its logs with `docker compose logs <service>`. If MySQL reports healthy but a service cannot connect, confirm the configured database name and that it uses the Compose database service name rather than `localhost`. SQL initialization scripts are not re-applied to an existing volume; schema changes to existing data need a separately reviewed upgrade procedure.
 
