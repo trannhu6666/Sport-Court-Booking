@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import and_, or_, update
@@ -17,7 +17,10 @@ router = APIRouter(
     tags=["Internal Service Integration"],
     dependencies=[Depends(verify_internal_token)],
 )
+VN_TZ = timezone(timedelta(hours=7))
 
+def now_vn() -> datetime:
+    return datetime.now(VN_TZ).replace(tzinfo=None)
 
 def calculate_slot_amount(slot: TimeSlot, price_per_hour: Decimal) -> Decimal:
     start_dt = datetime.combine(slot.slot_date, slot.start_time)
@@ -72,7 +75,7 @@ def internal_hold_slot(
             detail="Court or venue is not active",
         )
 
-    now = datetime.utcnow()
+    now = now_vn()
     expires_at = now + timedelta(minutes=payload.hold_minutes)
     current_version = slot.version
 
@@ -134,7 +137,7 @@ def internal_confirm_slot(slot_id: int, db: Session = Depends(get_db)):
     if slot.status == "CONFIRMED":
         return build_internal_slot_response(slot)
 
-    now = datetime.utcnow()
+    now = now_vn()
     if slot.status != "HOLD":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -198,14 +201,42 @@ def internal_release_slot(slot_id: int, db: Session = Depends(get_db)):
     if slot.status == "AVAILABLE":
         return build_internal_slot_response(slot)
 
-    if slot.status in {"HOLD", "CONFIRMED"}:
-        slot.status = "AVAILABLE"
-        slot.hold_expires_at = None
-        slot.version += 1
-        db.commit()
-        db.refresh(slot)
+    current_version = slot.version
+    stmt = (
+        update(TimeSlot)
+        .where(
+            and_(
+                TimeSlot.id == slot_id,
+                TimeSlot.status.in_(["HOLD", "CONFIRMED"]),
+                TimeSlot.version == current_version,
+            )
+        )
+        .values(
+            status="AVAILABLE",
+            hold_expires_at=None,
+            version=current_version + 1,
+        )
+    )
+    result = db.execute(stmt)
+    db.commit()
 
-    return build_internal_slot_response(slot)
+    db.expire_all()
+    latest_slot = (
+        db.query(TimeSlot)
+        .options(joinedload(TimeSlot.court).joinedload(Court.venue))
+        .filter(TimeSlot.id == slot_id)
+        .first()
+    )
+
+    if result.rowcount == 0:
+        if latest_slot and latest_slot.status == "AVAILABLE":
+            return build_internal_slot_response(latest_slot)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Concurrent slot modification detected during release",
+        )
+
+    return build_internal_slot_response(latest_slot)
 
 
 @router.get("/venues/{venue_id}/ownership", response_model=VenueOwnershipResponse)

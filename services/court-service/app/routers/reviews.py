@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Dict, List
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -19,31 +19,61 @@ router = APIRouter(prefix="/api/v1", tags=["Court Reviews"])
 ELIGIBLE_BOOKING_STATUSES = {"CONFIRMED", "CHECKED_IN", "COMPLETED"}
 
 
+def _extract_bookings_list(payload: Any) -> List[Dict[str, Any]]:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in ("items", "data", "results", "bookings"):
+            if isinstance(payload.get(key), list):
+                return payload[key]
+    return []
+
+
 async def verify_customer_booking_eligibility(court_id: int, raw_token: str) -> bool:
     url = f"{settings.BOOKING_SERVICE_URL}/api/v1/bookings/me"
     headers = {"Authorization": f"Bearer {raw_token}"}
+    target_court_id = int(court_id)
+
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(url, headers=headers)
+            page = 1
+            while page <= 20:
+                params = {"page": page, "limit": 100} if page > 1 else None
+                resp = await client.get(url, headers=headers, params=params)
+                if resp.status_code != 200:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Unable to verify customer booking history",
+                    )
+
+                payload = resp.json()
+                bookings = _extract_bookings_list(payload)
+                for booking in bookings:
+                    try:
+                        b_court_id = int(booking.get("court_id"))
+                    except (TypeError, ValueError):
+                        continue
+                    b_status = str(booking.get("status", "")).upper()
+                    if b_court_id == target_court_id and b_status in ELIGIBLE_BOOKING_STATUSES:
+                        return True
+
+                if isinstance(payload, list) or not isinstance(payload, dict):
+                    break
+
+                total_pages = payload.get("total_pages") or payload.get("pages")
+                has_next = bool(payload.get("next") or payload.get("has_next"))
+                if total_pages and page < int(total_pages):
+                    page += 1
+                elif has_next and bookings:
+                    page += 1
+                else:
+                    break
     except httpx.RequestError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Booking Service unavailable to verify booking eligibility",
         )
 
-    if resp.status_code != 200:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Unable to verify customer booking history",
-        )
-
-    payload = resp.json()
-    bookings = payload if isinstance(payload, list) else payload.get("items", [])
-    for booking in bookings:
-        b_court_id = booking.get("court_id")
-        b_status = str(booking.get("status", "")).upper()
-        if b_court_id == court_id and b_status in ELIGIBLE_BOOKING_STATUSES:
-            return True
     return False
 
 

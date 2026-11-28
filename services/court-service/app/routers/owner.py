@@ -1,7 +1,9 @@
 from datetime import date, datetime
-import os
-from typing import Any, Dict, List
+import io
+from typing import Any, Dict, List, Optional
 import uuid
+import cloudinary
+import cloudinary.uploader
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session, joinedload
 from app.config import settings
@@ -30,6 +32,40 @@ ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm"}
 
 
+def detect_media_type(header: bytes) -> Optional[str]:
+    if header.startswith(b"\xff\xd8\xff"):
+        return "IMAGE"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "IMAGE"
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return "IMAGE"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "IMAGE"
+    if len(header) >= 12 and header[4:8] == b"ftyp":
+        return "VIDEO"
+    if header.startswith(b"\x1a\x45\xdf\xa3"):
+        return "VIDEO"
+    return None
+
+
+def configure_cloudinary() -> None:
+    if (
+        not settings.CLOUDINARY_CLOUD_NAME
+        or not settings.CLOUDINARY_API_KEY
+        or not settings.CLOUDINARY_API_SECRET
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Cloudinary credentials are not configured on Court Service",
+        )
+    cloudinary.config(
+        cloud_name=settings.CLOUDINARY_CLOUD_NAME,
+        api_key=settings.CLOUDINARY_API_KEY,
+        api_secret=settings.CLOUDINARY_API_SECRET,
+        secure=True,
+    )
+
+
 def get_owned_venue(db: Session, venue_id: int, owner_id: int) -> Venue:
     venue = db.query(Venue).filter(Venue.id == venue_id).first()
     if not venue:
@@ -48,7 +84,11 @@ def get_owned_venue(db: Session, venue_id: int, owner_id: int) -> Venue:
 def get_owned_court(db: Session, court_id: int, owner_id: int) -> Court:
     court = (
         db.query(Court)
-        .options(joinedload(Court.venue), joinedload(Court.sport_category), joinedload(Court.media))
+        .options(
+            joinedload(Court.venue),
+            joinedload(Court.sport_category),
+            joinedload(Court.media),
+        )
         .filter(Court.id == court_id)
         .first()
     )
@@ -139,16 +179,25 @@ def update_venue(
         venue.status = data.status
     venue.updated_at = datetime.utcnow()
     db.commit()
-    db.refresh(venue)
+
+    refreshed = (
+        db.query(Venue)
+        .options(
+            joinedload(Venue.courts).joinedload(Court.sport_category),
+            joinedload(Venue.courts).joinedload(Court.media),
+        )
+        .filter(Venue.id == venue_id)
+        .first()
+    )
     return VenueOut(
-        id=venue.id,
-        owner_id=venue.owner_id,
-        name=venue.name,
-        status=venue.status,
-        address=venue.address,
-        created_at=venue.created_at,
-        updated_at=venue.updated_at,
-        courts=[serialize_court(c) for c in venue.courts],
+        id=refreshed.id,
+        owner_id=refreshed.owner_id,
+        name=refreshed.name,
+        status=refreshed.status,
+        address=refreshed.address,
+        created_at=refreshed.created_at,
+        updated_at=refreshed.updated_at,
+        courts=[serialize_court(c) for c in refreshed.courts],
     )
 
 
@@ -187,8 +236,14 @@ def create_court(
     )
     db.add(court)
     db.commit()
-    db.refresh(court)
-    return serialize_court(court)
+
+    created = (
+        db.query(Court)
+        .options(joinedload(Court.sport_category), joinedload(Court.media))
+        .filter(Court.id == court.id)
+        .first()
+    )
+    return serialize_court(created)
 
 
 @router.put("/courts/{court_id}", response_model=CourtOut)
@@ -219,8 +274,13 @@ def update_court(
         court.status = data.status
 
     db.commit()
-    db.refresh(court)
-    return serialize_court(court)
+    refreshed = (
+        db.query(Court)
+        .options(joinedload(Court.sport_category), joinedload(Court.media))
+        .filter(Court.id == court_id)
+        .first()
+    )
+    return serialize_court(refreshed)
 
 
 @router.post(
@@ -238,11 +298,7 @@ async def upload_court_media(
     get_owned_court(db, court_id, user["user_id"])
 
     content_type = (file.content_type or "").lower()
-    if content_type in ALLOWED_IMAGE_TYPES:
-        media_type = "IMAGE"
-    elif content_type in ALLOWED_VIDEO_TYPES:
-        media_type = "VIDEO"
-    else:
+    if content_type not in ALLOWED_IMAGE_TYPES and content_type not in ALLOWED_VIDEO_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unsupported media format. Allowed: JPEG, PNG, WEBP, GIF, MP4, WEBM",
@@ -255,13 +311,38 @@ async def upload_court_media(
             detail="File is empty or exceeds 20MB limit",
         )
 
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    ext = os.path.splitext(file.filename or "")[1].lower() or ".bin"
-    filename = f"court_{court_id}_{uuid.uuid4().hex}{ext}"
-    filepath = os.path.join(settings.UPLOAD_DIR, filename)
+    detected_type = detect_media_type(content[:32])
+    expected_type = "IMAGE" if content_type in ALLOWED_IMAGE_TYPES else "VIDEO"
+    if detected_type != expected_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File signature does not match declared media type",
+        )
 
-    with open(filepath, "wb") as f:
-        f.write(content)
+    configure_cloudinary()
+    resource_type = "image" if detected_type == "IMAGE" else "video"
+    public_id = f"court_{court_id}_{uuid.uuid4().hex}"
+
+    try:
+        upload_result = cloudinary.uploader.upload(
+            io.BytesIO(content),
+            folder="soa_courts",
+            public_id=public_id,
+            resource_type=resource_type,
+            overwrite=False,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Cloudinary upload failed: {str(exc)}",
+        )
+
+    secure_url = upload_result.get("secure_url")
+    if not secure_url:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Cloudinary did not return a secure URL",
+        )
 
     if is_primary:
         db.query(CourtMedia).filter(CourtMedia.court_id == court_id).update(
@@ -270,8 +351,8 @@ async def upload_court_media(
 
     media = CourtMedia(
         court_id=court_id,
-        media_url=f"/uploads/{filename}",
-        media_type=media_type,
+        media_url=secure_url,
+        media_type=detected_type,
         is_primary=is_primary,
     )
     db.add(media)

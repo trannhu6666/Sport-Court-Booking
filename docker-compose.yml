@@ -94,6 +94,7 @@ services:
     env_file:
       - .env
     environment:
+      TZ: Asia/Ho_Chi_Minh
       DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@court-db:3306/${COURT_DB_NAME}
     ports:
       - "8002:8002"

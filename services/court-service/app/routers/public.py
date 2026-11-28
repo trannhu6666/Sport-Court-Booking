@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone, timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
@@ -9,6 +9,10 @@ from app.schemas import CourtOut, SlotOut, SportOut, VenueOut
 
 router = APIRouter(prefix="/api/v1", tags=["Public Courts & Schedules"])
 
+VN_TZ = timezone(timedelta(hours=7))
+
+def now_vn() -> datetime:
+    return datetime.now(VN_TZ).replace(tzinfo=None)
 
 def serialize_court(court: Court) -> CourtOut:
     return CourtOut(
@@ -121,6 +125,12 @@ def get_court_slots(
     target_date: date = Query(..., alias="date"),
     db: Session = Depends(get_db),
 ):
+    if target_date < date.today():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot query time slots for a past date",
+        )
+
     court = (
         db.query(Court)
         .join(Venue, Court.venue_id == Venue.id)
@@ -139,7 +149,7 @@ def get_court_slots(
             detail="Court is currently under maintenance",
         )
 
-    now = datetime.utcnow()
+    now = now_vn()
     slots = (
         db.query(TimeSlot)
         .filter(TimeSlot.court_id == court_id, TimeSlot.slot_date == target_date)
