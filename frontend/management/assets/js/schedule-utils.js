@@ -119,12 +119,15 @@
     return searchMatches && matchesDateFilter(filters.date, slot.slot_date) &&
       (!filters.courtId || String(slot.court_id) === String(filters.courtId)) &&
       (!filters.venueId || String(related.venueId) === String(filters.venueId)) &&
-      (!filters.status || String(!!slot.is_active) === filters.status);
+      (!filters.status || (slot.status ? String(slot.status) === filters.status : String(!!slot.is_active) === filters.status));
   }
 
-  function fetchTimeSlotsForCourts(courts, getCollection) {
+  function fetchTimeSlotsForCourts(courts, getCollection, targetDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(targetDate || ""))) {
+      return Promise.reject(new Error("A valid date is required to load Court Service time slots."));
+    }
     return Promise.all((courts || []).map(function (court) {
-      return getCollection("/api/v1/time-slots?court_id=" + encodeURIComponent(court.id));
+      return getCollection("/api/v1/courts/" + encodeURIComponent(court.id) + "/slots?date=" + encodeURIComponent(targetDate));
     })).then(function (groups) { return [].concat.apply([], groups); });
   }
 

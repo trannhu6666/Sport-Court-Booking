@@ -162,61 +162,51 @@
       return items;
     });
   }
+  function normalizeCourtRecord(resource, item) {
+    var record = Object.assign({}, item);
+    record.is_active = resource === "slots" ? record.status === "AVAILABLE" : record.status === "ACTIVE";
+    if (resource === "courts") record.sport_id = record.sport_category_id;
+    return record;
+  }
+  function currentScheduleDate() {
+    var parsed = scheduleUtils.parseDateInput(scheduleFilters.date);
+    return parsed.valid ? parsed.iso : scheduleUtils.businessDateTime().slice(0, 10);
+  }
   function loadCourtResources(force) {
     if (courtLoadPromise) return force ? courtLoadPromise.then(function () { return loadCourtResources(true); }) : courtLoadPromise;
     if (!force && Object.keys(courtResources).every(function (key) { return courtResources[key].status !== "idle"; })) return Promise.resolve();
     var keys = ["sports", "venues", "courts", "slots"];
     keys.forEach(function (key) { courtResources[key] = { status: "loading", data: force ? courtResources[key].data : [], error: "" }; });
-    function fetchResource(key, path) {
-      return fetchCollection(path).then(function (items) {
-        courtResources[key] = { status: "loaded", data: items, error: "" };
-        return items;
-      }).catch(function (error) {
-        courtResources[key] = { status: "error", data: [], error: error.message || "Could not load data." };
-        return null;
-      });
-    }
-    function loadOwnedResources() {
-      var ownerId = encodeURIComponent(authUser.id);
-      return Promise.all([fetchResource("sports", "/api/v1/sports"), fetchResource("venues", "/api/v1/venues?owner_id=" + ownerId)]).then(function (results) {
-        var venues = results[1];
-        if (venues === null) {
-          courtResources.courts = { status: "error", data: [], error: "Could not load the current Owner's venues." };
-          courtResources.slots = { status: "error", data: [], error: "Time Slots are unavailable because the Owner's Courts could not be loaded." };
-          return;
-        }
-        if (!venues.length) {
-          courtResources.courts = { status: "loaded", data: [], error: "" };
-          courtResources.slots = { status: "loaded", data: [], error: "" };
-          return;
-        }
-        return Promise.all(venues.map(function (venue) { return fetchCollection("/api/v1/courts?venue_id=" + encodeURIComponent(venue.id)); })).then(function (courtGroups) {
-          var courts = [].concat.apply([], courtGroups);
-          courtResources.courts = { status: "loaded", data: courts, error: "" };
-          if (!courts.length) {
-            courtResources.slots = { status: "loaded", data: [], error: "" };
-            return;
-          }
-          return Promise.all(courts.map(function (court) { return fetchCollection("/api/v1/time-slots?court_id=" + encodeURIComponent(court.id)); })).then(function (slotGroups) {
-            courtResources.slots = { status: "loaded", data: [].concat.apply([], slotGroups), error: "" };
-          });
-        }).catch(function (error) {
-          courtResources.courts = { status: "error", data: [], error: error.message || "Could not load Courts." };
-          courtResources.slots = { status: "error", data: [], error: "Time Slots are unavailable because Courts could not be loaded." };
-        });
-      });
-    }
-    function loadAllResources() {
-      var requests = { sports: "/api/v1/sports", venues: "/api/v1/venues", courts: "/api/v1/courts", slots: "/api/v1/time-slots" };
-      return Promise.all(Object.keys(requests).map(function (key) { return fetchResource(key, requests[key]); }));
-    }
     render();
-    courtLoadPromise = (authUser && authUser.role === "OWNER" ? loadOwnedResources() : loadAllResources()).then(function () {
-      scheduleState = {
-        status: courtResources.slots.status,
-        data: courtResources.slots.data,
-        error: courtResources.slots.error
-      };
+    var ownerView = authUser && authUser.role === "OWNER";
+    var sportsPath = ownerView ? "/api/v1/sports" : "/api/v1/admin/sports";
+    var venuesPath = ownerView ? "/api/v1/owner/venues" : "/api/v1/admin/venues";
+    courtLoadPromise = Promise.all([fetchCollection(sportsPath), fetchCollection(venuesPath)]).then(function (result) {
+      var sports = result[0].map(function (item) { return normalizeCourtRecord("sports", item); });
+      var venues = result[1].map(function (item) { return normalizeCourtRecord("venues", item); });
+      var courts = [].concat.apply([], result[1].map(function (venue) {
+        return (venue.courts || []).map(function (court) { return normalizeCourtRecord("courts", court); });
+      }));
+      courtResources.sports = { status: "loaded", data: sports, error: "" };
+      courtResources.venues = { status: "loaded", data: venues, error: "" };
+      courtResources.courts = { status: "loaded", data: courts, error: "" };
+      var activeCourts = courts.filter(function (court) {
+        var venue = venues.find(function (item) { return String(item.id) === String(court.venue_id); });
+        return court.status === "ACTIVE" && venue && venue.status === "ACTIVE";
+      });
+      return scheduleUtils.fetchTimeSlotsForCourts(activeCourts, fetchCollection, currentScheduleDate()).then(function (slots) {
+        var normalizedSlots = slots.map(function (item) { return normalizeCourtRecord("slots", item); });
+        courtResources.slots = { status: "loaded", data: normalizedSlots, error: "" };
+        scheduleState = { status: "loaded", data: normalizedSlots, error: "" };
+      }).catch(function (error) {
+        courtResources.slots = { status: "error", data: [], error: error.message || "Could not load time slots." };
+        scheduleState = { status: "error", data: [], error: error.message || "Could not load time slots." };
+      });
+    }).catch(function (error) {
+      keys.forEach(function (key) {
+        courtResources[key] = { status: "error", data: [], error: error.message || "Could not load Court Service data." };
+      });
+      scheduleState = { status: "error", data: [], error: error.message || "Could not load Court Service data." };
     }).finally(function () {
       courtLoadPromise = null;
       render();
@@ -228,13 +218,17 @@
     if (adminCatalogueSummaryPromise) return adminCatalogueSummaryPromise;
     if (!force && adminCatalogueSummary.status !== "idle") return Promise.resolve();
     adminCatalogueSummary = { status: "loading", data: adminCatalogueSummary.data, error: "" };
-    adminCatalogueSummaryPromise = window.CourtApi.get("/api/v1/admin/catalogue/summary").then(function (summary) {
-      ["sports", "venues", "courts", "time_slots"].forEach(function (key) {
-        if (!summary || !summary[key] || typeof summary[key].total !== "number" || typeof summary[key].active !== "number") {
-          throw new Error("The catalogue summary response is invalid.");
-        }
-      });
-      adminCatalogueSummary = { status: "loaded", data: summary, error: "" };
+    adminCatalogueSummaryPromise = loadCourtResources(force).then(function () {
+      if (["sports", "venues", "courts", "slots"].some(function (key) { return courtResources[key].status !== "loaded"; })) {
+        throw new Error("Court catalogue totals are unavailable because one or more lists could not be loaded.");
+      }
+      function totals(items) {
+        return { total: items.length, active: items.filter(function (item) { return item.is_active; }).length };
+      }
+      adminCatalogueSummary = { status: "loaded", data: {
+        sports: totals(courtResources.sports.data), venues: totals(courtResources.venues.data),
+        courts: totals(courtResources.courts.data), time_slots: totals(courtResources.slots.data)
+      }, error: "" };
     }).catch(function (error) {
       adminCatalogueSummary = { status: "error", data: null, error: error.message || "Could not load catalogue summary." };
     }).finally(function () {
@@ -311,10 +305,14 @@
       toast("Could not refresh time slots: " + (courtResources.courts.error || "Court list is unavailable."));
       return;
     }
-    var courts = courtResources.courts.data.slice();
+    var courts = courtResources.courts.data.filter(function (court) {
+      var venue = courtResources.venues.data.find(function (item) { return String(item.id) === String(court.venue_id); });
+      return court.status === "ACTIVE" && venue && venue.status === "ACTIVE";
+    });
     scheduleState = { status: "loading", data: currentSlots, error: "" };
     render();
-    scheduleRefreshPromise = scheduleUtils.fetchTimeSlotsForCourts(courts, fetchCollection).then(function (slots) {
+    scheduleRefreshPromise = scheduleUtils.fetchTimeSlotsForCourts(courts, fetchCollection, currentScheduleDate()).then(function (slots) {
+      slots = slots.map(function (item) { return normalizeCourtRecord("slots", item); });
       courtResources.slots = { status: "loaded", data: slots, error: "" };
       scheduleState = { status: "loaded", data: slots, error: "" };
       toast("Time slots refreshed.");
@@ -478,6 +476,7 @@
         setCalendarDate(picker, selectedDate);
         calendarOpenIds[pickerId] = false;
         render();
+        if (dataMode !== "demo") refreshSchedule();
       } else if (pickerId === "booking-filter") {
         bookingDate = selectedDate;
         setCalendarDate(picker, selectedDate);
@@ -508,8 +507,8 @@
     if (dataMode === "demo") {
       return '<div class="alert alert-info py-2 small" role="status"><strong>Demo Mode:</strong> Changes affect only the in-memory sample data. Reload the page to restore the starter data.</div>';
     }
-    if (authUser && authUser.role === "OWNER") return '<div class="alert alert-info py-2 small" role="status">You can manage your venues, courts, and time slots. Sports are managed centrally.</div>';
-    if (authUser && authUser.role === "ADMIN") return '<div class="alert alert-info py-2 small" role="status">Manage the shared sports, venue, court, and time slot catalogue.</div>';
+    if (authUser && authUser.role === "OWNER") return '<div class="alert alert-info py-2 small" role="status">You can create and update your venues and courts, and generate time slots. The service does not provide delete actions.</div>';
+    if (authUser && authUser.role === "ADMIN") return '<div class="alert alert-info py-2 small" role="status">You can manage sports and change venue or court status. Other Court catalogue records are read-only here.</div>';
     return '<div class="alert alert-warning py-2 small" role="status">This catalogue is currently read-only.</div>';
   }
   function demoNotice(message) {
@@ -538,7 +537,19 @@
   function crudOpenButton(resource, id, label, style) {
     return '<button type="button" class="btn btn-sm ' + (style || "btn-outline-secondary") + '" data-crud-open="' + esc(resource) + '" data-crud-id="' + esc(id === undefined ? "" : id) + '">' + esc(label) + "</button>";
   }
+  function canAddApiResource(resource) {
+    return !!authUser && ((authUser.role === "OWNER" && ["venues", "courts", "slots"].indexOf(resource) >= 0) || (authUser.role === "ADMIN" && resource === "sports"));
+  }
+  function canEditApiResource(resource) {
+    return !!authUser && ((authUser.role === "OWNER" && ["venues", "courts"].indexOf(resource) >= 0) || (authUser.role === "ADMIN" && resource === "sports"));
+  }
+  function courtStatusActionButton(resource, record) {
+    var status = record.status || (record.is_active ? "ACTIVE" : "INACTIVE");
+    var next = resource === "venues" ? (status === "ACTIVE" ? "INACTIVE" : "ACTIVE") : (status === "ACTIVE" ? "MAINTENANCE" : "ACTIVE");
+    return '<button type="button" class="btn btn-sm btn-outline-secondary" data-court-status-resource="' + resource + '" data-court-status-id="' + esc(record.id) + '" data-court-status-next="' + next + '">Set ' + next.replace("_", " ") + '</button>';
+  }
   function crudDeleteButton(resource, id) {
+    if (dataMode !== "demo") return "";
     var enabled = dataMode === "demo" || (authUser && ((authUser.role === "ADMIN" && ["sports", "venues", "courts", "slots"].indexOf(resource) >= 0) || (authUser.role === "OWNER" && resource !== "sports")));
     return '<button type="button" class="btn btn-sm btn-outline-danger" data-crud-delete="' + esc(resource) + '" data-crud-id="' + esc(id) + '" ' + (!enabled ? 'disabled title="This action is not available for this account"' : "") + '>Delete</button>';
   }
@@ -568,8 +579,17 @@
     }
     return '<div><label class="form-label" for="crud-' + name + '">' + label + ' <span class="required-mark" aria-label="required">*</span></label><select class="form-select" id="crud-' + name + '" name="' + name + '" required aria-required="true">' + options + '</select><div class="field-error" data-field-error="' + name + '" aria-live="polite"></div></div>';
   }
+  function apiTimeInput(label, name, value) {
+    return '<div><label class="form-label" for="crud-' + name + '">' + label + ' <span class="required-mark" aria-label="required">*</span></label><input class="form-control" type="time" id="crud-' + name + '" name="' + name + '" value="' + apiTime(value) + '" required><div class="field-error" data-field-error="' + name + '" aria-live="polite"></div></div>';
+  }
   function formActiveField(active) {
     return '<label class="crud-field-full form-check"><input class="form-check-input" type="checkbox" name="is_active" ' + (active ? "checked" : "") + '><span class="form-check-label">Active</span></label>';
+  }
+  function formStatusSelect(label, name, values, selected) {
+    var options = values.map(function (value) {
+      return '<option value="' + esc(value) + '" ' + (String(selected || values[0]) === value ? "selected" : "") + '>' + esc(value.replace("_", " ")) + '</option>';
+    }).join("");
+    return '<div><label class="form-label" for="crud-' + name + '">' + label + '</label><select class="form-select" id="crud-' + name + '" name="' + name + '">' + options + '</select></div>';
   }
   function crudFormMarkup(resource, resources) {
     if (!crudFormState || crudFormState.resource !== resource) return "";
@@ -578,7 +598,28 @@
     var editing = !!record;
     var title = (editing ? "Edit " : "Add ") + ({ sports: "Sport", venues: "Venue", courts: "Court", slots: "Time Slot" }[resource]);
     var fields = "";
-    if (resource === "sports") {
+    if (dataMode === "api" && resource === "sports") {
+      fields = formInput("Name", "name", record && record.name, "text", 'maxlength="50" required') + formStatusSelect("Status", "status", ["ACTIVE", "INACTIVE"], record && record.status);
+    } else if (dataMode === "api" && resource === "venues") {
+      fields = '<div class="crud-field-full small text-secondary">Owner identity is taken from your authenticated account by Court Service.</div>' +
+        formInput("Name", "name", record && record.name, "text", 'maxlength="100" required') +
+        formInput("Address", "address", record && record.address, "text", 'maxlength="255" required', true) +
+        formStatusSelect("Status", "status", ["ACTIVE", "INACTIVE"], record && record.status);
+    } else if (dataMode === "api" && resource === "courts") {
+      fields = (editing ? '<div class="crud-field-full small text-secondary">Venue cannot be changed for an existing court.</div>' : formSelect("Venue", "venue_id", resources.venues.data, "", function (item) { return item.name; })) +
+        formSelect("Sport", "sport_category_id", resources.sports.data, record && record.sport_category_id, function (item) { return item.name; }) +
+        formInput("Name", "name", record && record.name, "text", 'maxlength="50" required') +
+        formInput("Price per hour (VND)", "price_per_hour", record && record.price_per_hour, "number", 'min="0.01" step="0.01" required') +
+        formStatusSelect("Status", "status", ["ACTIVE", "MAINTENANCE"], record && record.status);
+    } else if (dataMode === "api" && resource === "slots") {
+      var slotCourt = record && resources.courts.data.find(function (item) { return String(item.id) === String(record.court_id); });
+      var selectedVenueId = slotCourt ? slotCourt.venue_id : "";
+      var filteredCourts = selectedVenueId ? scheduleUtils.courtsForVenue(resources.courts.data, selectedVenueId).filter(function (item) { return item.status === "ACTIVE"; }) : [];
+      fields = '<div><label class="form-label" for="crud-venue_id">Venue</label><select class="form-select" id="crud-venue_id" name="venue_id" required><option value="">Choose venue</option>' + resources.venues.data.filter(function (venue) { return venue.status === "ACTIVE"; }).map(function (venue) { return '<option value="' + esc(venue.id) + '" ' + (String(venue.id) === String(selectedVenueId) ? "selected" : "") + '>' + esc(venue.name) + '</option>'; }).join("") + '</select></div>' +
+        '<div><label class="form-label" for="crud-court_id">Court</label><select class="form-select" id="crud-court_id" name="court_id" data-slot-court required><option value="">Choose court</option>' + filteredCourts.map(function (court) { return '<option value="' + esc(court.id) + '" ' + (record && String(court.id) === String(record.court_id) ? "selected" : "") + '>' + esc(court.name) + '</option>'; }).join("") + '</select></div>' +
+        calendarPickerMarkup("slot-date", "Date", record && record.slot_date, { fieldName: "slot_date", required: true, label: true }) +
+        apiTimeInput("Start time", "start_time", record && record.start_time) + apiTimeInput("End time", "end_time", record && record.end_time);
+    } else if (resource === "sports") {
       fields = formInput("Name", "name", record && record.name, "text", 'maxlength="100" required') +
         formTextarea("Description", "description", record && record.description, "") + formActiveField(!record || record.is_active);
     } else if (resource === "venues") {
@@ -616,7 +657,7 @@
     if (dataMode === "api" && resource === "slots" && resources.courts.status === "loaded" && !resources.courts.data.length) {
       prerequisiteNotice = '<div class="crud-field-full alert alert-warning py-2 small" role="status">No Courts are available. Create a Venue and Court with an existing Sport before adding Time Slots.</div>';
     }
-    var apiWritable = dataMode === "api" && authUser && ((authUser.role === "ADMIN" && ["sports", "venues", "courts", "slots"].indexOf(resource) >= 0) || (authUser.role === "OWNER" && resource !== "sports"));
+    var apiWritable = dataMode === "api" && authUser && ((authUser.role === "ADMIN" && resource === "sports") || (authUser.role === "OWNER" && ["venues", "courts", "slots"].indexOf(resource) >= 0));
     var canSave = dataMode === "demo" || apiWritable;
     var save = dataMode === "demo"
       ? '<button type="submit" class="btn btn-success">Save in Demo Mode</button>'
@@ -689,18 +730,15 @@
     }
     return values;
   }
-  function resourceForApi(resource) {
-    return resource === "slots" ? "time-slots" : resource;
-  }
   function detailButton(resource, id, label) {
     return '<button class="btn btn-sm btn-outline-secondary" data-resource-detail="' + esc(resource) + '" data-resource-id="' + esc(id) + '">' + esc(label || "Details") + "</button>";
   }
   function showResourceDetails(resource, item) {
     var fields = {
-      sports: [["id", "ID"], ["name", "Name"], ["description", "Description"], ["is_active", "Status"]],
-      venues: [["id", "ID"], ["owner_id", "Owner ID"], ["name", "Name"], ["address", "Address"], ["description", "Description"], ["phone", "Phone"], ["is_active", "Status"], ["created_at", "Created"]],
-      courts: [["id", "ID"], ["venue_id", "Venue ID"], ["sport_id", "Sport ID"], ["name", "Court"], ["description", "Description"], ["price_per_hour", "Price/hour"], ["is_active", "Status"]],
-      "time-slots": [["id", "ID"], ["court_id", "Court"], ["venue_id", "Venue"], ["slot_date", "Date"], ["start_time", "Start"], ["end_time", "End"], ["is_active", "Status"]]
+      sports: [["id", "ID"], ["name", "Name"], ["status", "Status"]],
+      venues: [["id", "ID"], ["owner_id", "Owner ID"], ["name", "Name"], ["address", "Address"], ["status", "Status"], ["created_at", "Created"]],
+      courts: [["id", "ID"], ["venue_id", "Venue ID"], ["sport_category_id", "Sport ID"], ["name", "Court"], ["price_per_hour", "Price/hour"], ["status", "Status"]],
+      "time-slots": [["id", "ID"], ["court_id", "Court"], ["venue_id", "Venue"], ["slot_date", "Date"], ["start_time", "Start"], ["end_time", "End"], ["status", "Status"]]
     }[resource] || [];
     var title = { sports: "Sport details", venues: "Venue details", courts: "Court details", "time-slots": "Time slot details" }[resource] || "Details";
     var rows = fields.filter(function (field) {
@@ -956,7 +994,7 @@
         catalogueSummaryBody = '<div class="panel-body"><div class="alert alert-warning mb-0" role="status">Catalogue totals are unavailable. ' + esc(adminCatalogueSummary.error) + '</div></div>';
       } else {
         var summary = adminCatalogueSummary.data;
-        catalogueSummaryBody = '<div class="panel-body"><p class="mb-2">Sports: ' + summary.sports.total + ' (' + summary.sports.active + ' active)</p><p class="mb-2">Venues: ' + summary.venues.total + ' (' + summary.venues.active + ' active)</p><p class="mb-2">Courts: ' + summary.courts.total + ' (' + summary.courts.active + ' active)</p><p class="mb-0">Time slots: ' + summary.time_slots.total + ' (' + summary.time_slots.active + ' active)</p></div>';
+        catalogueSummaryBody = '<div class="panel-body"><p class="mb-2">Sports: ' + summary.sports.total + ' (' + summary.sports.active + ' active)</p><p class="mb-2">Venues: ' + summary.venues.total + ' (' + summary.venues.active + ' active)</p><p class="mb-2">Courts: ' + summary.courts.total + ' (' + summary.courts.active + ' active)</p><p class="mb-0">Slots on ' + apiDate(currentScheduleDate()) + ': ' + summary.time_slots.total + ' listed, ' + summary.time_slots.active + ' available</p><small class="text-secondary">Slot counts cover active venues and courts only.</small></div>';
       }
       return heading(active, '<button class="btn btn-outline-secondary" data-court-refresh><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>') +
         (dataMode === "demo" ? demoNotice("Dashboard figures are sample data. The catalogue below reflects the selected data source.") : '<p class="text-secondary small">Account and booking summaries are not available yet.</p>') +
@@ -988,7 +1026,7 @@
     var gatewayError = anyError && Object.keys(resources).some(function (key) { return resources[key].status === "error" && /failed to fetch|networkerror|connection refused|load failed/i.test(resources[key].error); });
     return heading(active, '<button class="btn btn-outline-secondary" data-court-refresh><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>') +
       stats("court-overview", values, true) +
-      '<p class="text-secondary small">' + (dataMode === "demo" ? "Sample counts are for preview only. " : "Counts reflect the catalogue shown here. ") + 'Active slots are schedule entries, not booking availability.</p>' +
+      '<p class="text-secondary small">' + (dataMode === "demo" ? "Sample counts are for preview only. Active slots are sample schedule entries." : "Slot counts show availability for today on active venues and courts. Court Service remains authoritative for holds and bookings.") + '</p>' +
       (anyError ? (gatewayError ? resourceError("catalogue information", "Could not load the latest information." ) : resourceError("catalogue information", "One or more lists could not be loaded.")) : "") +
       '<div class="content-grid">' + panel("Venue catalogue", venueBody, dataMode === "demo" ? "Demo data" : "Your venues") +
       panel("Court data", '<div class="panel-body"><p class="mb-2">Sports: ' + (sports.status === "loaded" ? sports.data.length : "?") + '</p><p class="mb-2">Venues: ' + (venues.status === "loaded" ? venues.data.length : "?") + '</p><p class="mb-2">Courts: ' + (courts.status === "loaded" ? courts.data.length : "?") + '</p><p class="mb-0">Active time slots: ' + activeSlots + '</p></div>', "Sports, venues, courts, and schedules") +
@@ -1262,14 +1300,15 @@
       filters = '<select class="form-select" data-registry-sport-filter data-focus-key="registry-sport"><option value="">All sports</option>' + sports.data.map(function (sport) { return '<option value="' + esc(sport.id) + '" ' + (registryFilters.sportId === String(sport.id) ? "selected" : "") + '>' + esc(sport.name) + '</option>'; }).join("") + '</select><select class="form-select" data-registry-active-filter data-focus-key="registry-active"><option value="">All statuses</option><option value="true" ' + (registryFilters.active === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (registryFilters.active === "false" ? "selected" : "") + '>Inactive</option></select><select class="form-select" data-registry-venue-filter data-focus-key="registry-venue"><option value="">All venues</option>' + venues.data.map(function (venue) { return '<option value="' + esc(venue.id) + '" ' + (registryFilters.venueId === String(venue.id) ? "selected" : "") + '>' + esc(venue.name) + '</option>'; }).join("") + '</select>';
     }
     var canManageRegistry = canManageDemo || (canManageApi && (authUser.role === "ADMIN" || (editable && authUser.role === "OWNER" && registryTab !== "sports")));
-    var addButton = canManageRegistry ? crudOpenButton(registryTab, null, "Add " + registryTab.slice(0, -1), "btn-success") : "";
+    var canAddRegistry = canManageDemo || (dataMode === "api" && canAddApiResource(registryTab));
+    var addButton = canAddRegistry ? crudOpenButton(registryTab, null, "Add " + registryTab.slice(0, -1), "btn-success") : "";
     var controls = '<div class="registry-toolbar registry-toolbar--' + registryTab + '"><div class="input-group registry-search"><span class="input-group-text bg-white border-end-0"><i class="bi bi-search"></i></span><input class="form-control border-start-0" data-registry-search data-focus-key="registry-search" type="search" value="' + esc(searchValue) + '" placeholder="' + esc(searchPlaceholder) + '" aria-label="' + esc(searchPlaceholder) + '"></div>' + filters + addButton + '</div>';
     var form = canManageRegistry ? crudFormMarkup(registryTab, resources) : "";
     var content;
     if (registryTab === "sports") {
       var sportRows = sports.data.map(function (sport) {
         var actions = '<div class="table-action-group">' + detailButton("sports", sport.id);
-        if (canManageDemo || (canManageApi && authUser.role === "ADMIN")) actions += '<div class="crud-actions">' + crudOpenButton("sports", sport.id, "Edit") + crudDeleteButton("sports", sport.id) + '</div>';
+        if (canManageDemo || (dataMode === "api" && canEditApiResource("sports"))) actions += '<div class="crud-actions">' + crudOpenButton("sports", sport.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("sports", sport.id) : "") + '</div>';
         actions += '</div>';
         return '<tr data-registry-row data-kind="sports" data-search="' + esc((sport.name + " " + (sport.description || "")).toLowerCase()) + '" data-active="' + String(!!sport.is_active) + '"><td class="table-primary-text">' + esc(sport.name) + '</td><td>' + esc(sport.description || "—") + '</td><td>' + courtStatus(sport.is_active) + '</td><td class="table-actions">' + actions + '</td></tr>';
       }).join("");
@@ -1284,7 +1323,8 @@
         });
         var ownerLabel = dataMode === "demo" && editable ? "Demo session" : (venue.owner_id ? "Owner #" + venue.owner_id : "Owner unavailable");
         var actions = '<div class="table-action-group">' + detailButton("venues", venue.id, "Details");
-        if (canManageDemo || canManageApi) actions += '<div class="crud-actions">' + crudOpenButton("venues", venue.id, "Edit") + crudDeleteButton("venues", venue.id) + '</div>';
+        if (canManageDemo || (dataMode === "api" && authUser && authUser.role === "OWNER")) actions += '<div class="crud-actions">' + crudOpenButton("venues", venue.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("venues", venue.id) : "") + '</div>';
+        if (dataMode === "api" && authUser && authUser.role === "ADMIN") actions += '<div class="crud-actions">' + courtStatusActionButton("venues", venue) + '</div>';
         actions += '</div>';
         return '<article class="venue-card" data-registry-row data-kind="venues" data-search="' + esc((venue.name + " " + venue.address).toLowerCase()) + '" data-sport-ids="' + esc(linkedCourts.map(function (court) { return "|" + court.sport_id + "|"; }).join("")) + '" data-active="' + String(!!venue.is_active) + '"><div class="venue-cover"><span class="venue-cover-icon"><i class="bi bi-building"></i></span>' + courtStatus(venue.is_active) + '</div><div class="venue-body"><h3>' + esc(venue.name) + '</h3><p><i class="bi bi-geo-alt me-1"></i>' + esc(venue.address) + '</p><div class="venue-meta"><span><strong>' + linkedCourts.length + '</strong> courts</span><span>' + esc(sportNames.join(", ") || "No linked sports") + '</span></div><div class="detail-row"><span>Owner</span><strong>' + esc(ownerLabel) + '</strong></div><div class="registry-row-actions">' + actions + '</div></div></article>';
       }).join("");
@@ -1295,9 +1335,10 @@
         var sport = sports.data.find(function (item) { return item.id === court.sport_id; });
         var searchText = [court.name, venue && venue.name, sport && sport.name].filter(Boolean).join(" ").toLowerCase();
         var actions = '<div class="table-action-group">' + detailButton("courts", court.id);
-        if (canManageDemo || canManageApi) actions += '<div class="crud-actions">' + crudOpenButton("courts", court.id, "Edit") + crudDeleteButton("courts", court.id) + '</div>';
+        if (canManageDemo || (dataMode === "api" && authUser && authUser.role === "OWNER")) actions += '<div class="crud-actions">' + crudOpenButton("courts", court.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("courts", court.id) : "") + '</div>';
+        if (dataMode === "api" && authUser && authUser.role === "ADMIN") actions += '<div class="crud-actions">' + courtStatusActionButton("courts", court) + '</div>';
         actions += '</div>';
-        return '<tr data-registry-row data-kind="courts" data-search="' + esc(searchText) + '" data-venue-id="' + esc(court.venue_id) + '" data-sport-id="' + esc(court.sport_id) + '" data-active="' + String(!!court.is_active) + '"><td class="table-primary-text">' + esc(court.name) + '</td><td>' + esc(venue ? venue.name : "Venue #" + court.venue_id) + '</td><td>' + esc(sport ? sport.name : "Sport #" + court.sport_id) + '</td><td>' + formatPriceVnd(court.price_per_hour) + '</td><td>' + courtStatus(court.is_active) + '</td><td class="table-actions">' + actions + '</td></tr>';
+        return '<tr data-registry-row data-kind="courts" data-search="' + esc(searchText) + '" data-venue-id="' + esc(court.venue_id) + '" data-sport-id="' + esc(court.sport_id) + '" data-active="' + String(!!court.is_active) + '"><td class="table-primary-text">' + esc(court.name) + '</td><td>' + esc(venue ? venue.name : "Venue #" + court.venue_id) + '</td><td>' + esc(sport ? sport.name : "Sport #" + court.sport_id) + '</td><td>' + formatPriceVnd(court.price_per_hour) + '</td><td>' + (dataMode === "demo" ? courtStatus(court.is_active) : statusBadge(court.status)) + '</td><td class="table-actions">' + actions + '</td></tr>';
       }).join("");
       content = '<div class="table-wrap"><table class="table"><thead><tr><th>Court</th><th>Venue</th><th>Sport</th><th>Price per hour</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + (courtRows || '<tr><td colspan="6" class="text-secondary">No courts are available in this data source.</td></tr>') + '</tbody></table></div>';
     }
@@ -1340,11 +1381,11 @@
           var venue = court && venues.data.find(function (item) { return item.id === court.venue_id; });
           var sport = court && resources.sports.data.find(function (item) { return item.id === court.sport_id; });
           var actions = '<div class="table-action-group">' + detailButton("time-slots", slot.id);
-          if (dataMode === "demo" || canManageApi) actions += '<div class="crud-actions">' + crudOpenButton("slots", slot.id, "Edit") + crudDeleteButton("slots", slot.id) + "</div>";
+          if (dataMode === "demo") actions += '<div class="crud-actions">' + crudOpenButton("slots", slot.id, "Edit") + crudDeleteButton("slots", slot.id) + "</div>";
           actions += '</div>';
-          return '<tr><td>' + apiDate(slot.slot_date) + '</td><td>' + esc(venue ? venue.name : (court ? "Venue #" + court.venue_id : "Court #" + slot.court_id)) + '</td><td>' + esc(court ? court.name : "Court #" + slot.court_id) + '</td><td>' + esc(sport ? sport.name : "?") + '</td><td>' + apiTime(slot.start_time) + ' - ' + apiTime(slot.end_time) + '</td><td>' + courtStatus(slot.is_active) + '</td><td class="table-actions">' + actions + '</td></tr>';
+          return '<tr><td>' + apiDate(slot.slot_date) + '</td><td>' + esc(venue ? venue.name : (court ? "Venue #" + court.venue_id : "Court #" + slot.court_id)) + '</td><td>' + esc(court ? court.name : "Court #" + slot.court_id) + '</td><td>' + esc(sport ? sport.name : "?") + '</td><td>' + apiTime(slot.start_time) + ' - ' + apiTime(slot.end_time) + '</td><td>' + (dataMode === "demo" ? courtStatus(slot.is_active) : statusBadge(slot.status)) + '</td><td class="table-actions">' + actions + '</td></tr>';
         }).join("");
-        statusBlock = '<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Venue</th><th>Court</th><th>Sport</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="table-foot">Active status describes the schedule entry, not booking availability.</div>';
+        statusBlock = '<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Venue</th><th>Court</th><th>Sport</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="table-foot">Court Service status values show actual slot availability and hold state.</div>';
       }
     }
     var courtOptions = courts.data.map(function (court) {
@@ -1358,7 +1399,7 @@
     var relationErrors = ["venues", "courts", "sports"].filter(function (key) { return resources[key].status === "error"; }).map(function (key) { return resourceError(key, resources[key].error); }).join("");
     var refreshing = dataMode !== "demo" && slotsState.status === "loading";
     var scheduleActions = '<div class="page-heading-actions schedule-heading-actions"><button class="btn btn-outline-secondary" type="button" data-schedule-retry ' + (refreshing ? 'disabled aria-busy="true"' : '') + '><i class="bi bi-arrow-clockwise me-1"></i>' + (refreshing ? "Loading..." : "Refresh") + '</button>' +
-      ((dataMode === "demo" || canManageApi) ? crudOpenButton("slots", null, "Add time slot", "btn-success") : "") + '</div>';
+      ((dataMode === "demo" || (authUser && authUser.role === "OWNER" && canManageApi)) ? crudOpenButton("slots", null, "Add time slot", "btn-success") : "") + '</div>';
     return relationErrors + heading(adminView ? "admin-schedule" : "schedule", scheduleActions) + pendingWriteNotice() +
       stats("court-overview", [resources.sports.status === "loaded" ? resources.sports.data.length : "?", venues.status === "loaded" ? venues.data.length : "?", courts.status === "loaded" ? courts.data.length : "?", activeSlots], true) +
       '<p class="small text-secondary mt-2">Times follow the venue schedule?s local clock.</p>' +
@@ -1367,10 +1408,10 @@
         calendarPickerMarkup("schedule-filter", "Filter date", scheduleFilters.date) +
         '<select class="form-select" data-schedule-venue data-focus-key="schedule-venue" aria-label="Filter by venue"><option value="">All venues</option>' + venueOptions + '</select>' +
         '<select class="form-select" data-schedule-court data-focus-key="schedule-court" aria-label="Filter by court"><option value="">All courts</option>' + courtOptions + '</select>' +
-        '<select class="form-select" data-schedule-status data-focus-key="schedule-status" aria-label="Filter by status"><option value="">All statuses</option><option value="true" ' + (scheduleFilters.status === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (scheduleFilters.status === "false" ? "selected" : "") + '>Inactive</option></select>' +
+        '<select class="form-select" data-schedule-status data-focus-key="schedule-status" aria-label="Filter by status"><option value="">All statuses</option>' + (dataMode === "demo" ? '<option value="true" ' + (scheduleFilters.status === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (scheduleFilters.status === "false" ? "selected" : "") + '>Inactive</option>' : ["AVAILABLE", "HOLD", "CONFIRMED"].map(function (status) { return '<option value="' + status + '" ' + (scheduleFilters.status === status ? "selected" : "") + '>' + status.replace("_", " ") + '</option>'; }).join("")) + '</select>' +
         '<button class="btn btn-outline-secondary" type="button" data-schedule-reset>Reset filters</button></div>' +
-        ((dataMode === "demo" || canManageApi) ? crudFormMarkup("slots", resources) : "") + statusBlock,
-        dataMode === "demo" ? "Demo refresh restores the sample Time Slots." : "Active status describes the schedule entry, not booking availability.",
+        ((dataMode === "demo" || (authUser && authUser.role === "OWNER" && canManageApi)) ? crudFormMarkup("slots", resources) : "") + statusBlock,
+      dataMode === "demo" ? "Demo refresh restores the sample Time Slots." : "Slot availability is controlled by Court Service.",
         "", "calendar-panel-card");
   }
   function checkinPage(active, admin) {
@@ -1768,34 +1809,27 @@
   }
   function apiFormValues(form, resource) {
     var values = Object.fromEntries(new FormData(form).entries());
-    values.is_active = form.elements.is_active.checked;
     if (resource === "sports") {
-      values.description = values.description || null;
+      return { values: { name: String(values.name || "").trim(), status: values.status || "ACTIVE" } };
     } else if (resource === "venues") {
-      values.owner_id = Number(authUser.role === "ADMIN" ? values.owner_id : authUser.id);
-      values.description = values.description || null;
-      values.phone = values.phone || null;
+      return { values: { name: String(values.name || "").trim(), address: String(values.address || "").trim(), status: values.status || "ACTIVE" } };
     } else if (resource === "courts") {
-      values.venue_id = Number(values.venue_id);
-      values.sport_id = Number(values.sport_id);
-      values.description = values.description || null;
+      var courtValues = { name: String(values.name || "").trim(), sport_category_id: Number(values.sport_category_id), price_per_hour: String(values.price_per_hour || "").trim(), status: values.status || "ACTIVE" };
+      if (!form.dataset.crudId) courtValues.venue_id = Number(values.venue_id);
+      return { values: courtValues };
     } else if (resource === "slots") {
-      values.venue_id = Number(values.venue_id);
-      values.court_id = Number(values.court_id);
       var venueCourts = scheduleUtils.courtsForVenue(courtResources.courts.data, values.venue_id);
-      if (!venueCourts.some(function (item) { return String(item.id) === String(values.court_id); })) return { error: "Choose a court that belongs to the selected venue." };
+      if (!venueCourts.some(function (item) { return String(item.id) === String(values.court_id) && item.status === "ACTIVE"; })) return { error: "Choose an active court that belongs to the selected venue." };
       var date = scheduleUtils.parseDateInput(values.slot_date);
       if (!date.valid) return { error: "Enter a valid date as dd/MM/yyyy, for example 23/10/2026." };
-      values.slot_date = date.iso;
-      delete values.venue_id;
       if (values.start_time && values.start_time.length === 5) values.start_time += ":00";
       if (values.end_time && values.end_time.length === 5) values.end_time += ":00";
-      var boundary = /^(?:[01]\d|2[0-3]):(?:00|30):00$/;
-      if (!boundary.test(values.start_time) || !boundary.test(values.end_time)) return { error: "Choose start and end times in 30-minute increments." };
+      var boundary = /^(?:[01]\d|2[0-3]):[0-5]\d:00$/;
+      if (!boundary.test(values.start_time) || !boundary.test(values.end_time)) return { error: "Enter a valid start and end time." };
       if (values.start_time >= values.end_time) return { error: "Start time must be earlier than end time." };
-      var currentSlot = form.dataset.crudId ? courtResources.slots.data.find(function (item) { return String(item.id) === String(form.dataset.crudId); }) : null;
-      var futureError = scheduleUtils.validateFutureStart(values, currentSlot);
+      var futureError = scheduleUtils.validateFutureStart({ slot_date: date.iso, start_time: values.start_time });
       if (futureError) return { error: futureError };
+      return { values: { slot_date: date.iso, slots: [{ start_time: values.start_time, end_time: values.end_time }] }, courtId: Number(values.court_id) };
     }
     return { values: values };
   }
@@ -1812,18 +1846,41 @@
   }
   function saveApiRecord(form) {
     var resource = form.dataset.crudResource;
-    var allowed = authUser && ((authUser.role === "ADMIN" && ["sports", "venues", "courts", "slots"].indexOf(resource) >= 0) || (authUser.role === "OWNER" && resource !== "sports"));
+    var id = form.dataset.crudId;
+    var allowed = authUser && (authUser.role === "ADMIN" ? resource === "sports" : authUser.role === "OWNER" && (resource === "slots" ? !id : ["venues", "courts"].indexOf(resource) >= 0));
     if (!allowed) {
       toast("This action is not available for the current role.");
       return;
     }
     var parsed = apiFormValues(form, resource);
     if (parsed.error) { toast(parsed.error); return; }
-    var id = form.dataset.crudId;
-    var path = "/api/v1/" + resourceForApi(resource) + (id ? "/" + encodeURIComponent(id) : "");
+    var path;
+    var method;
+    var body = parsed.values;
+    if (resource === "sports") {
+      path = "/api/v1/admin/sports" + (id ? "/" + encodeURIComponent(id) : "");
+      method = id ? "put" : "post";
+    } else if (resource === "venues") {
+      path = "/api/v1/owner/venues" + (id ? "/" + encodeURIComponent(id) : "");
+      method = id ? "put" : "post";
+    } else if (resource === "courts" && id) {
+      path = "/api/v1/owner/courts/" + encodeURIComponent(id);
+      method = "put";
+    } else if (resource === "courts") {
+      var venueId = body.venue_id;
+      delete body.venue_id;
+      path = "/api/v1/owner/venues/" + encodeURIComponent(venueId) + "/courts";
+      method = "post";
+    } else if (resource === "slots") {
+      path = "/api/v1/owner/courts/" + encodeURIComponent(parsed.courtId) + "/slots";
+      method = "post";
+    } else {
+      toast("This action is not available for the current role.");
+      return;
+    }
     var submit = form.querySelector('[type="submit"]');
     if (submit) { submit.disabled = true; submit.textContent = "Saving..."; }
-    var request = id ? window.CourtApi.put(path, parsed.values) : window.CourtApi.post(path, parsed.values);
+    var request = method === "put" ? window.CourtApi.put(path, body) : window.CourtApi.post(path, body);
     request.then(function () {
       crudFormState = null;
       return loadCourtResources(true);
@@ -1835,23 +1892,18 @@
       render();
     });
   }
+  function updateCourtStatus(resource, id, nextStatus) {
+    if (!authUser || authUser.role !== "ADMIN" || (resource !== "venues" && resource !== "courts")) return;
+    var basePath = resource === "venues" ? "/api/v1/admin/venues/" : "/api/v1/admin/courts/";
+    window.CourtApi.patch(basePath + encodeURIComponent(id) + "/status", { status: nextStatus }).then(function () {
+      return loadCourtResources(true);
+    }).then(function () {
+      toast((resource === "venues" ? "Venue" : "Court") + " status updated.");
+    }).catch(function (error) { toast(apiErrorText(error)); });
+  }
   function deactivateDemoRecord(resource, id) {
     if (dataMode !== "demo") {
-      var allowed = authUser && ((authUser.role === "ADMIN" && ["sports", "venues", "courts", "slots"].indexOf(resource) >= 0) || (authUser.role === "OWNER" && resource !== "sports"));
-      if (!allowed) {
-        toast("This action is not available for the current role.");
-        return;
-      }
-      var apiLabel = ({ sports: "sport", venues: "venue", courts: "court", slots: "time slot" }[resource]);
-      showActionConfirmation("Deactivate " + apiLabel, "This record will be marked inactive.", "Deactivate", function () {
-        toast("Deactivating " + apiLabel + "...");
-        window.CourtApi.delete("/api/v1/" + resourceForApi(resource) + "/" + encodeURIComponent(id)).then(function () {
-          crudFormState = null;
-          return loadCourtResources(true);
-        }).then(function () {
-          toast(hasCourtLoadError() ? "Deactivated " + apiLabel + ", but the refreshed list could not be loaded. Use Retry to reload it." : apiLabel + " deactivated.");
-        }).catch(function (error) { toast(apiErrorText(error)); });
-      });
+      toast("Court Service does not provide a delete endpoint for this record.");
       return;
     }
     var records = recordsFor(resource);
@@ -1957,6 +2009,11 @@
     document.querySelectorAll("[data-crud-delete]").forEach(function (el) {
       el.addEventListener("click", function () { if (previewMode) return; deactivateDemoRecord(el.dataset.crudDelete, el.dataset.crudId); });
     });
+    document.querySelectorAll("[data-court-status-resource]").forEach(function (el) {
+      el.addEventListener("click", function () {
+        if (!previewMode) updateCourtStatus(el.dataset.courtStatusResource, el.dataset.courtStatusId, el.dataset.courtStatusNext);
+      });
+    });
     document.querySelectorAll("[data-toast]").forEach(function (el) {
       el.addEventListener("click", function (event) {
         if (el.tagName === "A") event.preventDefault();
@@ -2012,11 +2069,10 @@
           else toast("Demo record was not found.");
           return;
         }
-        window.CourtApi.get("/api/v1/" + resource + "/" + id).then(function (item) {
-          showResourceDetails(resource, item);
-        }).catch(function (error) {
-          toast("Could not load details: " + (error.message || "Connection error."));
-        });
+        var collection = resource === "time-slots" ? "slots" : resource;
+        var item = courtResources[collection].data.find(function (record) { return String(record.id) === String(el.dataset.resourceId); });
+        if (item) showResourceDetails(resource, item);
+        else toast("This record is not available in the loaded Court Service response.");
       });
     });
     document.querySelectorAll("[data-table-search], [data-status-filter], [data-account-role], [data-account-status]").forEach(function (el) {
@@ -2204,14 +2260,16 @@
     var scheduleReset = document.querySelector("[data-schedule-reset]");
     if (scheduleReset) scheduleReset.addEventListener("click", function () {
       scheduleFilters = scheduleUtils.emptyFilters();
+      if (dataMode !== "demo") scheduleFilters.date = currentScheduleDate();
       calendarViews["schedule-filter"] = null;
       calendarOpenIds["schedule-filter"] = false;
       render();
+      if (dataMode !== "demo") refreshSchedule();
     });
     var slotVenue = document.querySelector('[data-crud-form][data-crud-resource="slots"] [name="venue_id"]');
     var slotCourt = document.querySelector("[data-slot-court]");
     if (slotVenue && slotCourt) slotVenue.addEventListener("change", function () {
-      var availableCourts = scheduleUtils.courtsForVenue(courtResources.courts.data, slotVenue.value);
+      var availableCourts = scheduleUtils.courtsForVenue(courtResources.courts.data, slotVenue.value).filter(function (court) { return court.status === "ACTIVE"; });
       if (dataMode === "demo") availableCourts = scheduleUtils.courtsForVenue(demoCourtData.courts, slotVenue.value);
       var previousCourtId = slotCourt.value;
       var keepPrevious = availableCourts.some(function (court) { return String(court.id) === String(previousCourtId); });
@@ -2254,6 +2312,9 @@
     var courtScreens = ["dashboard", "venues", "admin-venues", "schedule", "admin-schedule"];
     if (active === "qr-checkin" && dataMode === "demo" && !window.Html5Qrcode) {
       window.addEventListener("load", function () { updateScannerState(); }, { once: true });
+    }
+    if (dataMode === "api" && ["schedule", "admin-schedule"].indexOf(active) >= 0 && !scheduleFilters.date) {
+      scheduleFilters.date = currentScheduleDate();
     }
     if (dataMode === "api" && courtScreens.indexOf(active) >= 0 && Object.keys(courtResources).every(function (key) { return courtResources[key].status === "idle"; })) {
       loadCourtResources(false);

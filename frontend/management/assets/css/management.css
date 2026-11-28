@@ -261,6 +261,7 @@ button, input, select { font: inherit; }
 .qr-demo-token small { color: var(--muted); font-size: 10px; }
 .status-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 4px 9px; background: #edf1ee; color: #526258; font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .table-wrap .table { min-width: 720px; }
+.table-wrap .booking-list-table { min-width: 1120px; }
 .table-wrap .table > :not(caption) > * > * { padding: 8px 10px; }
 .table tbody tr:hover > * { background-color: #f6faf7; }
 .table-actions { min-width: 250px; white-space: nowrap; vertical-align: middle; }

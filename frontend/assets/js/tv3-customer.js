@@ -248,7 +248,7 @@
     slotForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!slotInput.value) {
-        api.showMessage(message, "Court and time selection is not available yet.", "warning");
+        api.showMessage(message, "Choose an available time from Court Service before creating a booking.", "warning");
         return;
       }
       const button = slotForm.querySelector("button[type=submit]");

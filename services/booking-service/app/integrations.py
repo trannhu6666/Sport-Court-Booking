@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -9,6 +9,14 @@ from app.config import get_settings
 
 class CourtGateway:
     """Adapter for the TV2 internal slot API."""
+
+    court_timezone = timezone(timedelta(hours=7))
+
+    @classmethod
+    def _court_local_datetime(cls, value: datetime) -> datetime:
+        """Convert Court's UTC+7 wall-clock values to Booking's naive UTC."""
+        localized = value.replace(tzinfo=cls.court_timezone) if value.tzinfo is None else value
+        return localized.astimezone(timezone.utc).replace(tzinfo=None)
 
     def _request(self, method: str, slot_id: int, action: str, **kwargs) -> dict:
         settings = get_settings()
@@ -56,6 +64,8 @@ class CourtGateway:
                 raise ValueError("unexpected slot id or status")
             expiry_value = result["hold_expires_at"]
             expiry = datetime.fromisoformat(str(expiry_value)) if expiry_value is not None else None
+            if expiry is not None:
+                expiry = CourtGateway._court_local_datetime(expiry)
             slot_date = date.fromisoformat(str(result["slot_date"]))
             start_time = time.fromisoformat(str(result["start_time"]))
             end_time = time.fromisoformat(str(result["end_time"]))
@@ -66,8 +76,8 @@ class CourtGateway:
                 **result,
                 "slot_id": slot_id,
                 "slot_date": slot_date,
-                "start_time": datetime.combine(slot_date, start_time),
-                "end_time": datetime.combine(slot_date, end_time),
+                "start_time": CourtGateway._court_local_datetime(datetime.combine(slot_date, start_time)),
+                "end_time": CourtGateway._court_local_datetime(datetime.combine(slot_date, end_time)),
                 "hold_expires_at": expiry,
                 "total_amount": amount,
             }

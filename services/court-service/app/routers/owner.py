@@ -1,0 +1,493 @@
+from datetime import date, datetime
+import io
+from typing import Any, Dict, List, Optional
+import uuid
+import cloudinary
+import cloudinary.uploader
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session, joinedload
+from app.config import settings
+from app.database import get_db
+from app.models import Court, CourtMedia, CourtReview, SportCategory, TimeSlot, Venue
+from app.routers.public import serialize_court
+from app.schemas import (
+    CourtCreate,
+    CourtOut,
+    CourtUpdate,
+    MediaOut,
+    ReviewOut,
+    ReviewReplyIn,
+    ReviewReportIn,
+    SlotBatchCreate,
+    SlotOut,
+    VenueCreate,
+    VenueOut,
+    VenueUpdate,
+)
+from app.security import require_role
+
+router = APIRouter(prefix="/api/v1/owner", tags=["Owner Court Management"])
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm"}
+
+
+def detect_media_type(header: bytes) -> Optional[str]:
+    if header.startswith(b"\xff\xd8\xff"):
+        return "IMAGE"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "IMAGE"
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return "IMAGE"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "IMAGE"
+    if len(header) >= 12 and header[4:8] == b"ftyp":
+        return "VIDEO"
+    if header.startswith(b"\x1a\x45\xdf\xa3"):
+        return "VIDEO"
+    return None
+
+
+def configure_cloudinary() -> None:
+    if (
+        not settings.CLOUDINARY_CLOUD_NAME
+        or not settings.CLOUDINARY_API_KEY
+        or not settings.CLOUDINARY_API_SECRET
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Cloudinary credentials are not configured on Court Service",
+        )
+    cloudinary.config(
+        cloud_name=settings.CLOUDINARY_CLOUD_NAME,
+        api_key=settings.CLOUDINARY_API_KEY,
+        api_secret=settings.CLOUDINARY_API_SECRET,
+        secure=True,
+    )
+
+
+def get_owned_venue(db: Session, venue_id: int, owner_id: int) -> Venue:
+    venue = db.query(Venue).filter(Venue.id == venue_id).first()
+    if not venue:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Venue not found",
+        )
+    if venue.owner_id != owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not own this venue",
+        )
+    return venue
+
+
+def get_owned_court(db: Session, court_id: int, owner_id: int) -> Court:
+    court = (
+        db.query(Court)
+        .options(
+            joinedload(Court.venue),
+            joinedload(Court.sport_category),
+            joinedload(Court.media),
+        )
+        .filter(Court.id == court_id)
+        .first()
+    )
+    if not court:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Court not found",
+        )
+    if court.venue.owner_id != owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not own the venue for this court",
+        )
+    return court
+
+
+@router.get("/venues", response_model=List[VenueOut])
+def list_owner_venues(
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    venues = (
+        db.query(Venue)
+        .options(
+            joinedload(Venue.courts).joinedload(Court.sport_category),
+            joinedload(Venue.courts).joinedload(Court.media),
+        )
+        .filter(Venue.owner_id == user["user_id"])
+        .order_by(Venue.id.asc())
+        .all()
+    )
+
+    return [
+        VenueOut(
+            id=v.id,
+            owner_id=v.owner_id,
+            name=v.name,
+            status=v.status,
+            address=v.address,
+            created_at=v.created_at,
+            updated_at=v.updated_at,
+            courts=[serialize_court(c) for c in v.courts],
+        )
+        for v in venues
+    ]
+
+
+@router.post("/venues", response_model=VenueOut, status_code=status.HTTP_201_CREATED)
+def create_venue(
+    data: VenueCreate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    venue = Venue(
+        owner_id=user["user_id"],
+        name=data.name.strip(),
+        address=data.address.strip(),
+        status=data.status,
+    )
+    db.add(venue)
+    db.commit()
+    db.refresh(venue)
+    return VenueOut(
+        id=venue.id,
+        owner_id=venue.owner_id,
+        name=venue.name,
+        status=venue.status,
+        address=venue.address,
+        created_at=venue.created_at,
+        updated_at=venue.updated_at,
+        courts=[],
+    )
+
+
+@router.put("/venues/{venue_id}", response_model=VenueOut)
+def update_venue(
+    venue_id: int,
+    data: VenueUpdate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    venue = get_owned_venue(db, venue_id, user["user_id"])
+    if data.name is not None:
+        venue.name = data.name.strip()
+    if data.address is not None:
+        venue.address = data.address.strip()
+    if data.status is not None:
+        venue.status = data.status
+    venue.updated_at = datetime.utcnow()
+    db.commit()
+
+    refreshed = (
+        db.query(Venue)
+        .options(
+            joinedload(Venue.courts).joinedload(Court.sport_category),
+            joinedload(Venue.courts).joinedload(Court.media),
+        )
+        .filter(Venue.id == venue_id)
+        .first()
+    )
+    return VenueOut(
+        id=refreshed.id,
+        owner_id=refreshed.owner_id,
+        name=refreshed.name,
+        status=refreshed.status,
+        address=refreshed.address,
+        created_at=refreshed.created_at,
+        updated_at=refreshed.updated_at,
+        courts=[serialize_court(c) for c in refreshed.courts],
+    )
+
+
+@router.post(
+    "/venues/{venue_id}/courts",
+    response_model=CourtOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_court(
+    venue_id: int,
+    data: CourtCreate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    get_owned_venue(db, venue_id, user["user_id"])
+    sport = (
+        db.query(SportCategory)
+        .filter(
+            SportCategory.id == data.sport_category_id,
+            SportCategory.status == "ACTIVE",
+        )
+        .first()
+    )
+    if not sport:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or inactive sport category",
+        )
+
+    court = Court(
+        venue_id=venue_id,
+        sport_category_id=data.sport_category_id,
+        name=data.name.strip(),
+        price_per_hour=data.price_per_hour,
+        status=data.status,
+    )
+    db.add(court)
+    db.commit()
+
+    created = (
+        db.query(Court)
+        .options(joinedload(Court.sport_category), joinedload(Court.media))
+        .filter(Court.id == court.id)
+        .first()
+    )
+    return serialize_court(created)
+
+
+@router.put("/courts/{court_id}", response_model=CourtOut)
+def update_court(
+    court_id: int,
+    data: CourtUpdate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    court = get_owned_court(db, court_id, user["user_id"])
+    if data.sport_category_id is not None:
+        sport = (
+            db.query(SportCategory)
+            .filter(SportCategory.id == data.sport_category_id)
+            .first()
+        )
+        if not sport:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Sport category not found",
+            )
+        court.sport_category_id = data.sport_category_id
+    if data.name is not None:
+        court.name = data.name.strip()
+    if data.price_per_hour is not None:
+        court.price_per_hour = data.price_per_hour
+    if data.status is not None:
+        court.status = data.status
+
+    db.commit()
+    refreshed = (
+        db.query(Court)
+        .options(joinedload(Court.sport_category), joinedload(Court.media))
+        .filter(Court.id == court_id)
+        .first()
+    )
+    return serialize_court(refreshed)
+
+
+@router.post(
+    "/courts/{court_id}/media",
+    response_model=MediaOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_court_media(
+    court_id: int,
+    file: UploadFile = File(...),
+    is_primary: bool = Form(default=False),
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    get_owned_court(db, court_id, user["user_id"])
+
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES and content_type not in ALLOWED_VIDEO_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported media format. Allowed: JPEG, PNG, WEBP, GIF, MP4, WEBM",
+        )
+
+    content = await file.read()
+    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File is empty or exceeds 20MB limit",
+        )
+
+    detected_type = detect_media_type(content[:32])
+    expected_type = "IMAGE" if content_type in ALLOWED_IMAGE_TYPES else "VIDEO"
+    if detected_type != expected_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File signature does not match declared media type",
+        )
+
+    configure_cloudinary()
+    resource_type = "image" if detected_type == "IMAGE" else "video"
+    public_id = f"court_{court_id}_{uuid.uuid4().hex}"
+
+    try:
+        upload_result = cloudinary.uploader.upload(
+            io.BytesIO(content),
+            folder="soa_courts",
+            public_id=public_id,
+            resource_type=resource_type,
+            overwrite=False,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Cloudinary upload failed: {str(exc)}",
+        )
+
+    secure_url = upload_result.get("secure_url")
+    if not secure_url:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Cloudinary did not return a secure URL",
+        )
+
+    if is_primary:
+        db.query(CourtMedia).filter(CourtMedia.court_id == court_id).update(
+            {"is_primary": False}
+        )
+
+    media = CourtMedia(
+        court_id=court_id,
+        media_url=secure_url,
+        media_type=detected_type,
+        is_primary=is_primary,
+    )
+    db.add(media)
+    db.commit()
+    db.refresh(media)
+    return media
+
+
+@router.post(
+    "/courts/{court_id}/slots",
+    response_model=List[SlotOut],
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_court_slots(
+    court_id: int,
+    data: SlotBatchCreate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    get_owned_court(db, court_id, user["user_id"])
+
+    if data.slot_date < date.today():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot generate slots for a past date",
+        )
+
+    sorted_inputs = sorted(data.slots, key=lambda s: s.start_time)
+    for idx, item in enumerate(sorted_inputs):
+        if item.start_time >= item.end_time:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Slot start_time must be strictly earlier than end_time",
+            )
+        if idx > 0 and item.start_time < sorted_inputs[idx - 1].end_time:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Requested time slots overlap with each other",
+            )
+
+    existing_slots = (
+        db.query(TimeSlot)
+        .filter(TimeSlot.court_id == court_id, TimeSlot.slot_date == data.slot_date)
+        .all()
+    )
+
+    for item in sorted_inputs:
+        for existing in existing_slots:
+            if item.start_time < existing.end_time and item.end_time > existing.start_time:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Time slot {item.start_time}-{item.end_time} overlaps with existing slot {existing.start_time}-{existing.end_time}",
+                )
+
+    created_slots: List[TimeSlot] = []
+    for item in sorted_inputs:
+        slot = TimeSlot(
+            court_id=court_id,
+            slot_date=data.slot_date,
+            start_time=item.start_time,
+            end_time=item.end_time,
+            status="AVAILABLE",
+            version=1,
+        )
+        db.add(slot)
+        created_slots.append(slot)
+
+    db.commit()
+    for slot in created_slots:
+        db.refresh(slot)
+
+    return created_slots
+
+
+@router.post("/reviews/{review_id}/reply", response_model=ReviewOut)
+def reply_to_review(
+    review_id: int,
+    data: ReviewReplyIn,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    review = (
+        db.query(CourtReview)
+        .options(joinedload(CourtReview.court).joinedload(Court.venue))
+        .filter(CourtReview.id == review_id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Review not found",
+        )
+
+    if review.court.venue.owner_id != user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only reply to reviews on venues you own",
+        )
+
+    review.owner_reply = data.owner_reply.strip()
+    review.replied_at = datetime.utcnow()
+    review.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(review)
+    return review
+
+
+@router.post("/reviews/{review_id}/report", response_model=ReviewOut)
+def report_review(
+    review_id: int,
+    data: ReviewReportIn,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    review = (
+        db.query(CourtReview)
+        .options(joinedload(CourtReview.court).joinedload(Court.venue))
+        .filter(CourtReview.id == review_id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Review not found",
+        )
+
+    if review.court.venue.owner_id != user["user_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only report reviews on venues you own",
+        )
+
+    review.status = "REPORTED"
+    review.report_reason = data.report_reason.strip()
+    review.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(review)
+    return review

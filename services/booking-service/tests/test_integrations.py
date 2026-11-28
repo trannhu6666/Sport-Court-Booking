@@ -64,18 +64,28 @@ def test_court_hold_uses_tv2_contract_and_parses_slot_response(monkeypatch):
 
     result = integrations.CourtGateway().hold(slot_id=5)
 
-    assert result["hold_expires_at"] == datetime.fromisoformat("2026-11-01T12:10:00")
+    assert result["hold_expires_at"] == datetime.fromisoformat("2026-11-01T05:10:00")
     assert result["total_amount"] == Decimal("250000.00")
     assert result["slot_id"] == 5
     assert result["owner_id"] == 8
     assert result["court_name"] == "Court 4"
-    assert result["start_time"] == datetime.fromisoformat("2026-11-01T13:00:00")
+    assert result["start_time"] == datetime.fromisoformat("2026-11-01T06:00:00")
     method, url, kwargs = calls[0]
     assert method == "POST"
     assert url == "http://court-service:8002/internal/api/v1/slots/5/hold"
     assert kwargs["json"] == {"hold_minutes": 10}
     assert kwargs["headers"] == {"X-Internal-Token": "internal-token"}
     assert kwargs["timeout"] == 5
+
+
+def test_court_hold_normalizes_offset_aware_expiry_without_shifting_twice(monkeypatch):
+    body = tv2_slot_response()
+    body["hold_expires_at"] = "2026-11-01T12:10:00+07:00"
+    setup_court(monkeypatch, response=CourtResponse(body=body))
+
+    result = integrations.CourtGateway().hold(slot_id=5)
+
+    assert result["hold_expires_at"] == datetime.fromisoformat("2026-11-01T05:10:00")
 
 
 def test_court_confirm_and_release_use_slot_id_and_validate_success(monkeypatch):

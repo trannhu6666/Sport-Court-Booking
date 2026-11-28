@@ -13,6 +13,12 @@ Ghi chú: TV2 chọn slot; TV3 xác nhận giữ chỗ và tạo booking.
 
 ## 2. Current implementation status
 
+### Integration branch update
+
+The `integration` working tree contains a TV2-owned discovery implementation in `frontend/assets/js/tv2-court-discovery.js`, loaded by the customer home, court search, and court detail pages. It uses public Court endpoints through relative `/api/v1/...` paths and renders API responses. A local Chromium check through the Gateway rendered home, search, and venue details without console or failed-network errors on 2026-11-29. No AVAILABLE slot was returned for the next eight days, so slot selection and the browser handoff were not exercised.
+
+The Management Court UI uses role-specific Owner/Admin routes. Owner data comes from `/api/v1/owner/venues`; Admin data comes from `/api/v1/admin/venues` and `/api/v1/admin/sports`. Schedules load by date from `/api/v1/courts/{court_id}/slots?date=...`. The UI does not call delete endpoints or a catalogue-summary endpoint because Court Service does not provide those routes.
+
 ### Verified by source inspection
 
 - TV2's public API routes and Gateway paths are present in the current TV2 branch.
@@ -20,10 +26,10 @@ Ghi chú: TV2 chọn slot; TV3 xác nhận giữ chỗ và tạo booking.
 - TV3 Checkout reads the selected slot ID and calls `POST /api/v1/bookings` with `{"slot_id": <id>}`.
 - Booking Service calls Court's internal hold endpoint and uses the returned Court data to create the booking.
 
-### Not yet verified
+### Source branch findings and remaining verification
 
-- The TV2 branch inspected did not contain a Customer discovery page or an invocation of the TV3 bridge; its `frontend/customer/init.js` is empty.
-- No browser test, live Gateway test, or live Booking–Court test has been performed. Source inspection is not integration evidence.
+- The TV2 source branch inspected did not contain the Customer discovery page or an invocation of the TV3 bridge; its `frontend/customer/init.js` was empty. The integration-branch implementation described above fills that handoff in this working tree.
+- The 2026-11-29 browser check covered live Home/Search/Detail pages through the Gateway, but did not reach a selectable slot. Task 4 separately exercised Booking–Court hold/confirm/release and mock Payment using the local running services. The combined browser-to-booking flow remains unverified.
 
 ## 3. Court API reference
 
@@ -113,13 +119,16 @@ Screenshots and sanitized Network request/response evidence should omit JWTs, in
 
 ## 8. TV2 completion checklist
 
-- [ ] Implement the TV2-owned home, search, venue/court detail, and time-selection screens.
-- [ ] Call the public Court API through relative Gateway routes and render actual API results.
-- [ ] Handle loading, empty, validation, not-found, and upstream-error states.
-- [ ] Allow selecting only active courts and slots with status `AVAILABLE`.
-- [ ] Load `../assets/js/tv3-navigation.js` before the TV2 screen script.
-- [ ] Call `TV3Navigation.startBookingForSlot(slot.id)` with the real slot ID.
-- [ ] Verify the browser flow and provide sanitized Network evidence.
+- [x] Add integration-branch home, search, venue/court detail, and time-selection screens using the Court routes.
+- [x] Call public Court APIs through relative Gateway paths and render API responses.
+- [x] Add loading, empty, validation, not-found, and upstream-error handling.
+- [x] Offer only active courts and slots whose API status is `AVAILABLE`.
+- [x] Load `../assets/js/tv3-navigation.js` before the Court discovery script.
+- [x] Call `TV3Navigation.startBookingForSlot(slot.id)` with the real numeric slot ID.
+- [x] Open Home, Search, and Court Detail in Chromium through the Gateway; live venue/court data rendered with no console or failed-request errors.
+- [ ] Verify selecting an API-returned AVAILABLE slot and handing its real ID to TV3 Checkout; no available slot was returned in the eight-day browser check.
+
+The checked items describe implemented source behavior only. They do not imply browser or E2E completion.
 
 ## 9. TV3 completion checklist
 
@@ -131,9 +140,9 @@ Screenshots and sanitized Network request/response evidence should omit JWTs, in
 
 ## 10. Known limitations and coordination points
 
-- The TV2 branch source inspected has the Court APIs and Gateway routing, but no populated Customer discovery page or bridge call. TV2 must implement and connect its UI.
+- The inspected TV2 source branch still has Court APIs and Gateway routing but no populated Customer discovery page or bridge call. The integration working tree has a local discovery implementation; its live Home/Search/Detail rendering is browser-checked, while slot selection and TV3 handoff still need a date with an AVAILABLE slot.
 - The venue search API has no pagination. Venue detail can include non-active courts; the UI must filter by status.
 - Availability can change after it is displayed. Court's hold response is the final authority; a conflict requires the Customer to select another slot.
 - `docs/api-endpoints.md` has been reconciled with current TV2 Compose, Gateway, Court source, and TV3 source. Recheck both documents against the exact revisions being integrated; neither static review nor mocked tests establish live connectivity.
-- Static source inspection is complete. Browser verification, live Gateway/API testing, and end-to-end Booking–Court testing remain pending.
+- Static inspection and local live Gateway/API tests are complete for the recorded cases. The real browser slot-to-booking handoff, a fresh deployment, VNPay Sandbox, and full customer E2E remain pending.
 - Confirm with TV2 that their page loads the bridge at the documented path and calls the exact `TV3Navigation.startBookingForSlot(slot.id)` export. Confirm how the team will capture sanitized integration evidence.
