@@ -11,8 +11,10 @@ __pycache__/
 *.py[cod]
 *.pyo
 .venv/
+.venv-auth/
 venv/
 env/
+.pytest-tmp-auth/
 .pytest_cache/
 .mypy_cache/
 .pyright/
