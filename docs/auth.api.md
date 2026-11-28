@@ -11,7 +11,47 @@
 - All requests and responses use JSON unless noted.
 - Protected endpoints use `Authorization: Bearer <access_token>`.
 
-There are no built-in test accounts. Set `AUTH_SEED_ADMIN_EMAIL` and `AUTH_SEED_ADMIN_PASSWORD` in the service environment to create an initial Admin account. Public registration creates `CUSTOMER` accounts; an Admin can promote an account to `OWNER`.
+Public registration creates `CUSTOMER` accounts; an Admin can promote an account to `OWNER`. This repository includes three **local/demo-only** MySQL accounts seeded by `database/auth/002_seed_demo_users.sql`. Do not apply these shared test credentials in production.
+
+| Role | Email | Password |
+|---|---|---|
+| ADMIN | `admin@courtbook.com` | `Password123` |
+| CUSTOMER (user) | `customer@courtbook.com` | `Password123` |
+| OWNER | `owner@courtbook.com` | `Password123` |
+
+The SQL preserves the users' SQLite PBKDF2 salts and hashes. A fresh MySQL data volume runs it automatically after `001_create_auth_schema.sql`. For an existing local Compose database, apply it from the repository root with:
+
+```sh
+docker compose exec -T auth-db sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' < database/auth/002_seed_demo_users.sql
+```
+
+The seed is idempotent for these three emails and resets their demo profile, password, role, and active state. It does not alter other users. Never use this seed in production.
+
+## Run the Admin role smoke test
+
+Start only the services needed for Auth and the shared web UI:
+
+```sh
+docker compose up -d --build auth-db auth-service nginx-gateway
+```
+
+Open `http://localhost:8080/admin.html` and sign in with the Admin account. To verify server-side RBAC directly, first obtain tokens:
+
+```sh
+ADMIN_TOKEN="$(curl -fsS http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{"email":"admin@courtbook.com","password":"Password123"}' | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+OWNER_TOKEN="$(curl -fsS http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{"email":"owner@courtbook.com","password":"Password123"}' | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+USER_TOKEN="$(curl -fsS http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{"email":"customer@courtbook.com","password":"Password123"}' | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+```
+
+Then check the Admin-only directory endpoint:
+
+```sh
+curl -sS -o /dev/null -w 'Admin: %{http_code}\n' -H "Authorization: Bearer $ADMIN_TOKEN" http://localhost:8080/api/v1/admin/users
+curl -sS -o /dev/null -w 'Owner: %{http_code}\n' -H "Authorization: Bearer $OWNER_TOKEN" http://localhost:8080/api/v1/admin/users
+curl -sS -o /dev/null -w 'Customer: %{http_code}\n' -H "Authorization: Bearer $USER_TOKEN" http://localhost:8080/api/v1/admin/users
+```
+
+Expected: Admin `200`, Owner `403`, Customer `403`. For an existing Compose database, apply the seed command above before logging in. The UI route guard is useful for navigation, but the HTTP results verify backend authorization.
 
 ## Roles and JWT
 

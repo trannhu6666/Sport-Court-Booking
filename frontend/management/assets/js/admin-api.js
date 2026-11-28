@@ -45,8 +45,32 @@
   }
   window.AdminManagementApi = {
     listUsers: function (filters) {
-      var f = filters || {}, qs = query(f);
-      return window.CourtApi.get("/api/v1/admin/users" + (qs ? "?" + qs : ""));
+      var f = filters || {};
+      var pageNumber = Math.max(1, Number(f.page) || 1);
+      var pageSize = Math.max(1, Math.min(99, Number(f.page_size) || 25));
+      var offset = (pageNumber - 1) * pageSize;
+      var qs = query({
+        offset: offset,
+        // Request one extra row so the UI can tell whether another page exists.
+        limit: Math.min(100, pageSize + 1),
+        q: f.q,
+        role: f.role,
+        is_active: f.is_active
+      });
+      return window.CourtApi.get("/api/v1/admin/users?" + qs).then(function (users) {
+        if (!Array.isArray(users)) throw new Error("Auth Service returned an unexpected user list response.");
+        var hasNext = users.length > pageSize;
+        var items = users.slice(0, pageSize);
+        return {
+          items: items,
+          // The API returns a page, not a total count. Keep the count exact only
+          // through the current page; pagination uses has_next for the next link.
+          total: offset + items.length,
+          page: pageNumber,
+          page_size: pageSize,
+          has_next: hasNext
+        };
+      });
     },
     getUser: function (id) { return window.CourtApi.get("/api/v1/admin/users/" + encodeURIComponent(id)); },
     setUserActive: function (id, active) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/status", { is_active: !!active }); },

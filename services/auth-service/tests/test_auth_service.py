@@ -43,6 +43,14 @@ def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
+def stub_google_credential(monkeypatch, claims):
+    monkeypatch.setattr(auth_main, "GOOGLE_CLIENT_ID", "test-google-client.apps.googleusercontent.com")
+    monkeypatch.setattr(
+        "google.oauth2.id_token.verify_oauth2_token",
+        lambda credential, request, audience: claims,
+    )
+
+
 def test_health_reports_database_available(client):
     response = client.get("/health")
 
@@ -91,6 +99,16 @@ def test_register_rejects_invalid_input(client, payload):
     assert response.status_code == 422
 
 
+def test_register_cannot_choose_a_privileged_role(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Injected Admin", "email": "injected@example.com", "password": "CustomerPass123", "role": "ADMIN"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["user"]["role"] == "CUSTOMER"
+
+
 def test_login_accepts_valid_credentials_and_rejects_invalid_credentials(client):
     assert register(client).status_code == 201
 
@@ -136,6 +154,7 @@ def test_admin_can_list_users_filter_roles_and_change_account_role(client):
     admin_headers = bearer(admin["access_token"])
 
     denied = client.get("/api/v1/admin/users", headers=bearer(customer["access_token"]))
+    details = client.get(f"/api/v1/admin/users/{customer['user']['id']}", headers=admin_headers)
     promoted = client.patch(
         f"/api/v1/admin/users/{customer['user']['id']}/role",
         headers=admin_headers,
@@ -143,12 +162,38 @@ def test_admin_can_list_users_filter_roles_and_change_account_role(client):
     )
     owners = client.get("/api/v1/admin/owners", headers=admin_headers)
     customers = client.get("/api/v1/admin/users?role=CUSTOMER", headers=admin_headers)
+    old_customer_token = client.get("/api/v1/users/me", headers=bearer(customer["access_token"]))
+    owner_login = login(client, "customer@example.com", "CustomerPass123")
+    owner_admin_list = client.get("/api/v1/admin/users", headers=bearer(owner_login.json()["access_token"]))
 
     assert denied.status_code == 403
+    assert details.status_code == 200
+    assert not {"password_salt", "password_hash", "google_subject"}.intersection(details.json())
     assert promoted.status_code == 200
     assert promoted.json()["role"] == "OWNER"
+    assert old_customer_token.status_code == 401
+    assert owner_login.status_code == 200
+    assert owner_login.json()["user"]["role"] == "OWNER"
+    assert owner_admin_list.status_code == 403
     assert any(user["id"] == customer["user"]["id"] for user in owners.json())
     assert all(user["role"] == "CUSTOMER" for user in customers.json())
+
+
+def test_profile_rejects_missing_tampered_and_expired_tokens(client):
+    assert client.get("/api/v1/users/me").status_code == 401
+    registered = register(client).json()
+    token = registered["access_token"]
+    header, payload, signature = token.split(".")
+    tampered_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+    tampered = f"{header}.{payload}.{tampered_signature}"
+    expired = jwt.encode(
+        {"sub": str(registered["user"]["id"]), "role": "CUSTOMER", "exp": 1, "iss": auth_main.JWT_ISSUER},
+        auth_main.JWT_SECRET,
+        algorithm="HS256",
+    )
+
+    assert client.get("/api/v1/users/me", headers=bearer(tampered)).status_code == 401
+    assert client.get("/api/v1/users/me", headers=bearer(expired)).status_code == 401
 
 
 def test_admin_can_deactivate_user_and_revokes_existing_token(client):
@@ -195,3 +240,55 @@ def test_google_login_reports_unconfigured_oauth(client):
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Google OAuth is not configured"
+
+
+def test_google_login_creates_customer_and_links_existing_password_account(client, monkeypatch):
+    assert register(client, email="google@example.com").status_code == 201
+    stub_google_credential(
+        monkeypatch,
+        {"iss": "https://accounts.google.com", "email_verified": True, "email": "GOOGLE@example.com", "sub": "google-sub-1", "name": "Google Name"},
+    )
+
+    response = client.post("/api/v1/auth/google", json={"credential": "g" * 20})
+
+    assert response.status_code == 200
+    assert response.json()["user"]["email"] == "google@example.com"
+    assert response.json()["user"]["role"] == "CUSTOMER"
+    assert response.json()["user"]["email_verified"] is True
+
+
+def test_google_login_rejects_different_subject_for_linked_email(client, monkeypatch):
+    stub_google_credential(
+        monkeypatch,
+        {"iss": "accounts.google.com", "email_verified": True, "email": "linked@example.com", "sub": "google-sub-1"},
+    )
+    first = client.post("/api/v1/auth/google", json={"credential": "g" * 20})
+    assert first.status_code == 200
+
+    stub_google_credential(
+        monkeypatch,
+        {"iss": "accounts.google.com", "email_verified": True, "email": "linked@example.com", "sub": "google-sub-2"},
+    )
+    second = client.post("/api/v1/auth/google", json={"credential": "h" * 20})
+
+    assert second.status_code == 401
+
+
+def test_google_login_finds_account_by_subject_after_email_change(client, monkeypatch):
+    stub_google_credential(
+        monkeypatch,
+        {"iss": "accounts.google.com", "email_verified": True, "email": "before@example.com", "sub": "stable-google-sub"},
+    )
+    first = client.post("/api/v1/auth/google", json={"credential": "g" * 20})
+    assert first.status_code == 200
+    user_id = first.json()["user"]["id"]
+
+    stub_google_credential(
+        monkeypatch,
+        {"iss": "https://accounts.google.com", "email_verified": True, "email": "after@example.com", "sub": "stable-google-sub"},
+    )
+    second = client.post("/api/v1/auth/google", json={"credential": "h" * 20})
+
+    assert second.status_code == 200
+    assert second.json()["user"]["id"] == user_id
+    assert second.json()["user"]["email"] == "after@example.com"

@@ -27,7 +27,7 @@ Auth Service owns user identity, credentials, profile, role and active status. I
 | `PATCH /api/v1/admin/users/{user_id}/status` | Admin | Activate/deactivate; cannot deactivate self or the last active Admin |
 | `PATCH /api/v1/admin/users/{user_id}/role` | Admin | Set `CUSTOMER`, `OWNER`, or `ADMIN`; cannot demote self or the last active Admin |
 
-Passwords use PBKDF2-HMAC-SHA256 with a per-user random salt. Password hashes, salts and Google subject IDs are never returned. Deactivated users and users whose role changed cannot reuse old tokens. No default account is created; optional Admin bootstrap requires both `AUTH_SEED_ADMIN_EMAIL` and `AUTH_SEED_ADMIN_PASSWORD`.
+Passwords use PBKDF2-HMAC-SHA256 with a per-user random salt. Password hashes, salts and Google subject IDs are never returned. Deactivated users and users whose role changed cannot reuse old tokens. Auth does not create default accounts at runtime; optional Admin bootstrap requires both `AUTH_SEED_ADMIN_EMAIL` and `AUTH_SEED_ADMIN_PASSWORD`. For local team testing only, MySQL initialization includes three accounts from `database/auth/002_seed_demo_users.sql`; never use this seed in production.
 
 ## Browser session
 

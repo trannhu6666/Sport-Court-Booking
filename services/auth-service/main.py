@@ -331,16 +331,34 @@ def google_login(payload: GoogleCredential):
     email = str(claims.get("email", "")).strip().lower()
     if not email:
         raise HTTPException(401, "Google credential does not contain an email")
+    google_subject = str(claims.get("sub", "")).strip()
+    if not google_subject:
+        raise HTTPException(401, "Google credential does not contain an account identifier")
     with transaction() as conn:
-        row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        if row and not row["is_active"]:
-            raise HTTPException(403, "Account is inactive")
-        if not row:
-            conn.execute("INSERT INTO users(full_name,email,`role`,is_active,email_verified,google_subject) VALUES(?,?,'CUSTOMER',1,1,?)", (str(claims.get("name") or email[:120])[:120], email, str(claims["sub"])))
+        # Google `sub` is the stable identity. Resolve it before email so an
+        # email change cannot create a second account or sign into another one.
+        row = conn.execute("SELECT * FROM users WHERE google_subject=?", (google_subject,)).fetchone()
+        if row:
+            if not row["is_active"]:
+                raise HTTPException(403, "Account is inactive")
+            email_owner = conn.execute("SELECT id FROM users WHERE email=? AND id<>?", (email, row["id"])).fetchone()
+            if email_owner:
+                raise HTTPException(409, "Google email is already associated with another account")
+            if row["email"].lower() != email:
+                conn.execute("UPDATE users SET email=?,email_verified=1 WHERE id=?", (email, row["id"]))
+                row = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
+        else:
             row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        elif not row["google_subject"]:
-            conn.execute("UPDATE users SET google_subject=?,email_verified=1 WHERE id=?", (str(claims["sub"]), row["id"]))
-            row = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
+            if row and not row["is_active"]:
+                raise HTTPException(403, "Account is inactive")
+            if row and row["google_subject"]:
+                raise HTTPException(401, "Google identity does not match this account")
+            if not row:
+                conn.execute("INSERT INTO users(full_name,email,`role`,is_active,email_verified,google_subject) VALUES(?,?,'CUSTOMER',1,1,?)", (str(claims.get("name") or email[:120])[:120], email, google_subject))
+                row = conn.execute("SELECT * FROM users WHERE google_subject=?", (google_subject,)).fetchone()
+            else:
+                conn.execute("UPDATE users SET google_subject=?,email_verified=1 WHERE id=?", (google_subject, row["id"]))
+                row = conn.execute("SELECT * FROM users WHERE id=?", (row["id"],)).fetchone()
     return token_response(row)
 
 

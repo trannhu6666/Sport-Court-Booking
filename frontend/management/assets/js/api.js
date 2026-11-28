@@ -108,6 +108,13 @@
     login: function (email, password) {
       return request("/api/v1/auth/login", { method: "POST", body: { email: email, password: password }, auth: false });
     },
+    updateCurrentUser: function (profile) {
+      return request("/api/v1/users/me", { method: "PATCH", body: profile }).then(function (user) {
+        window.localStorage.setItem(roleKey, String(user.role || ""));
+        window.localStorage.setItem(userKey, JSON.stringify(user));
+        return user;
+      });
+    },
     setAccessToken: setToken,
     clearAccessToken: clearToken,
     hasAccessToken: function () { return !!readToken(); }

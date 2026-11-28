@@ -285,8 +285,9 @@
   function adminPagination(kind, result) {
     if (!result) return "";
     var pages = Math.max(1, Math.ceil(result.total / result.page_size));
-    var more = kind === "checkins" ? !!result.has_next : result.page < pages;
-    return '<div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mt-3"><small class="text-secondary">Page ' + result.page + (kind === "checkins" ? "" : " of " + pages + " · " + result.total + " records") + '</small><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + Math.max(1, result.page - 1) + '" ' + (result.page <= 1 ? "disabled" : "") + '>Previous</button><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + (result.page + 1) + '" ' + (!more ? "disabled" : "") + '>Next</button></div></div>';
+    var more = kind === "checkins" || kind === "users" ? !!result.has_next : result.page < pages;
+    var pageLabel = kind === "users" || kind === "checkins" ? "Page " + result.page : "Page " + result.page + " of " + pages + " · " + result.total + " records";
+    return '<div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mt-3"><small class="text-secondary">' + pageLabel + '</small><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + Math.max(1, result.page - 1) + '" ' + (result.page <= 1 ? "disabled" : "") + '>Previous</button><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-page="' + kind + '" data-page="' + (result.page + 1) + '" ' + (!more ? "disabled" : "") + '>Next</button></div></div>';
   }
   function adminListState(state) {
     if (state.status === "idle" || state.status === "loading") return '<div class="panel-body text-secondary" role="status">Loading records...</div>';
@@ -1691,7 +1692,8 @@
     var initials = name.split(/\s+/).map(function (part) { return part.charAt(0); }).join("").slice(0, 2).toUpperCase();
     var account = '<section class="settings-card account-settings-card"><div class="settings-card-heading"><div><h2>Account Information</h2><p>' + (demo ? "Sample account for Demo Mode." : "Your signed-in account details.") + '</p></div></div>' +
       '<div class="settings-identity"><span class="avatar settings-avatar">' + esc(initials) + '</span><div class="settings-identity-copy"><h3>' + esc(name) + '</h3><p>' + esc(email) + '</p></div></div>' +
-      '<dl class="settings-account-details"><div><dt>Role</dt><dd>' + esc(role) + '</dd></div><div><dt>Account ID</dt><dd>' + esc(accountId) + '</dd></div><div><dt>Status</dt><dd><span class="badge-soft ' + (isActive ? '' : 'danger') + '">' + (isActive ? "Active" : "Inactive") + '</span></dd></div></dl></section>';
+      '<dl class="settings-account-details"><div><dt>Role</dt><dd>' + esc(role) + '</dd></div><div><dt>Account ID</dt><dd>' + esc(accountId) + '</dd></div><div><dt>Status</dt><dd><span class="badge-soft ' + (isActive ? '' : 'danger') + '">' + (isActive ? "Active" : "Inactive") + '</span></dd></div></dl>' +
+      (demo ? '' : '<form class="settings-profile-form" data-profile-form><label class="form-label" for="management-profile-name">Full name</label><input class="form-control" id="management-profile-name" name="full_name" maxlength="120" value="' + esc(authUser.full_name || '') + '" required><label class="form-label mt-3" for="management-profile-phone">Mobile phone</label><input class="form-control" id="management-profile-phone" name="phone" type="tel" maxlength="32" value="' + esc(authUser.phone || '') + '" placeholder="0912345678"><div class="d-flex align-items-center gap-3 mt-3"><button class="btn btn-success" type="submit">Save profile</button><span class="small text-secondary" data-profile-message role="status" aria-live="polite"></span></div></form>') + '</section>';
     var selectedTheme = window.ManagementTheme.get();
     var appearance = '<section class="settings-card appearance-settings-card"><div class="settings-card-heading"><div><h2>Appearance</h2><p>Choose a theme for the management workspace.</p></div><i class="bi bi-palette settings-section-icon" aria-hidden="true"></i></div><div class="settings-theme-options" role="group" aria-label="Color theme"><button type="button" class="settings-theme-choice" data-theme-choice="light" aria-pressed="' + (selectedTheme === "light") + '"><i class="bi bi-sun" aria-hidden="true"></i><span>Light</span></button><button type="button" class="settings-theme-choice" data-theme-choice="dark" aria-pressed="' + (selectedTheme === "dark") + '"><i class="bi bi-moon-stars" aria-hidden="true"></i><span>Dark</span></button></div><p class="settings-theme-feedback" role="status" data-theme-status>Theme preference is saved on this device.</p></section>';
     return heading(active) + '<div class="settings-layout">' + account + appearance + '</div>';
@@ -2005,6 +2007,27 @@
         if (previewMode) { toast("UI Preview only. No file or server changes were made."); return; }
         toast(el.dataset.toast);
       });
+    });
+    var profileForm = document.querySelector("[data-profile-form]");
+    if (profileForm) profileForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (!profileForm.reportValidity() || !authUser) return;
+      var button = profileForm.querySelector('[type="submit"]');
+      var message = profileForm.querySelector("[data-profile-message]");
+      var values = {
+        full_name: profileForm.elements.full_name.value.trim(),
+        phone: profileForm.elements.phone.value.trim() || null
+      };
+      button.disabled = true;
+      message.textContent = "Saving…";
+      window.CourtApi.updateCurrentUser(values).then(function (user) {
+        authUser = user;
+        render();
+        toast("Profile saved.");
+      }).catch(function (error) {
+        message.textContent = error.message || "Could not save profile.";
+        message.classList.add("text-danger");
+      }).finally(function () { button.disabled = false; });
     });
     document.querySelectorAll("[data-pending-auth]").forEach(function (el) {
       el.addEventListener("click", function () {
