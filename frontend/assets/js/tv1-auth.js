@@ -30,6 +30,10 @@
     }
     sessionExpired = false;
   }
+  function setSession(value, user, expiresIn) {
+    if (!value || typeof value !== "string") throw new Error("Auth Service did not return an access token.");
+    setToken(value, user, expiresIn);
+  }
   function saveUser(user) {
     try {
       root.localStorage.setItem(roleKey, String(user.role || ""));
@@ -79,7 +83,8 @@
     hasExpiredSession: function () { return sessionExpired; },
     getCurrentUser: function () { return token() ? request("/api/v1/users/me").then(function (user) { saveUser(user); return user; }).catch(function (error) { if (error.status === 401) clearToken(); throw error; }) : Promise.resolve(null); },
     updateCurrentUser: function (user) { return request("/api/v1/users/me", { method: "PATCH", body: user }).then(function (updated) { saveUser(updated); return updated; }); },
-    clearSession: clearToken
+    clearSession: clearToken,
+    setSession: setSession
   };
   root.AUTH = bridge;
   // Compatibility for TV1 account/welcome scripts that still consume the old interface.

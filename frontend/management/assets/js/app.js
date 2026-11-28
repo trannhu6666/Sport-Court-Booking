@@ -798,7 +798,7 @@
       if (button) { button.disabled = true; button.textContent = "Signing in..."; }
       window.CourtApi.login(email, password).then(function (result) {
         if (!result || !result.access_token) throw new Error("The Auth Service did not return an access token.");
-        window.CourtApi.setAccessToken(result.access_token);
+        window.CourtApi.setAccessToken(result.access_token, result.user, result.expires_in);
         return window.CourtApi.get("/api/v1/users/me");
       }).then(function (user) {
         var role = String(user && user.role || "").toUpperCase();
@@ -1615,13 +1615,14 @@
   }
   function peoplePage() {
     if (dataMode !== "demo") {
-      var apiToolbar = '<div class="toolbar admin-filter-toolbar"><input class="form-control" type="search" data-admin-user-q value="' + esc(adminUsersFilters.q) + '" placeholder="Search name or email" aria-label="Search users"><select class="form-select" data-admin-user-role aria-label="Filter role"><option value="">All roles</option>' + ["USER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (adminUsersFilters.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><select class="form-select" data-admin-user-active aria-label="Filter account status"><option value="">All statuses</option><option value="true" ' + (adminUsersFilters.is_active === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (adminUsersFilters.is_active === "false" ? "selected" : "") + '>Inactive</option></select></div>';
+      var apiToolbar = '<div class="toolbar admin-filter-toolbar"><input class="form-control" type="search" data-admin-user-q value="' + esc(adminUsersFilters.q) + '" placeholder="Search name or email" aria-label="Search users"><select class="form-select" data-admin-user-role aria-label="Filter role"><option value="">All roles</option>' + ["CUSTOMER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (adminUsersFilters.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><select class="form-select" data-admin-user-active aria-label="Filter account status"><option value="">All statuses</option><option value="true" ' + (adminUsersFilters.is_active === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (adminUsersFilters.is_active === "false" ? "selected" : "") + '>Inactive</option></select></div>';
       var usersContent = adminListState(adminUsersState);
       if (adminUsersState.status === "loaded" && adminUsersState.data.items.length) {
         var userRows = adminUsersState.data.items.map(function (user) {
           var isSelf = Number(user.id) === Number(authUser.id);
           var statusAction = isSelf ? '<button class="btn btn-sm btn-outline-secondary" disabled title="You cannot change your own account status">Current account</button>' : '<button class="btn btn-sm ' + (user.is_active ? "btn-outline-danger" : "btn-outline-success") + '" type="button" data-admin-user-status data-user-id="' + esc(user.id) + '" data-active="' + String(!!user.is_active) + '">' + (user.is_active ? "Deactivate" : "Activate") + '</button>';
-          return '<tr><td>' + esc(user.id) + '</td><td class="table-primary-text">' + esc(user.full_name) + '</td><td>' + esc(user.email) + '</td><td>' + esc(user.role) + '</td><td>' + (user.is_active ? badge("Active") : badge("Inactive")) + '</td><td>' + esc(user.created_at || "—") + '</td><td class="table-actions"><div class="table-action-group"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-user-detail="' + esc(user.id) + '">Details</button>' + statusAction + '</div></td></tr>';
+          var roleAction = '<select class="form-select form-select-sm" data-admin-user-role-value data-user-id="' + esc(user.id) + '" aria-label="Role for ' + esc(user.email) + '" ' + (isSelf ? 'disabled' : '') + '>' + ["CUSTOMER", "OWNER", "ADMIN"].map(function (role) { return '<option value="' + role + '" ' + (user.role === role ? "selected" : "") + '>' + role + '</option>'; }).join("") + '</select><button class="btn btn-sm btn-outline-primary" type="button" data-admin-user-role-save data-user-id="' + esc(user.id) + '" ' + (isSelf ? 'disabled' : '') + '>Save role</button>';
+          return '<tr><td>' + esc(user.id) + '</td><td class="table-primary-text">' + esc(user.full_name) + '</td><td>' + esc(user.email) + '</td><td>' + esc(user.role) + '</td><td>' + (user.is_active ? badge("Active") : badge("Inactive")) + '</td><td>' + esc(user.created_at || "—") + '</td><td class="table-actions"><div class="table-action-group"><button class="btn btn-sm btn-outline-secondary" type="button" data-admin-user-detail="' + esc(user.id) + '">Details</button>' + statusAction + roleAction + '</div></td></tr>';
         }).join("");
         usersContent = '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>' + userRows + '</tbody></table></div>' + adminPagination("users", adminUsersState.data);
       }
@@ -1647,7 +1648,8 @@
     var initials = name.split(/\s+/).map(function (part) { return part.charAt(0); }).join("").slice(0, 2).toUpperCase();
     var account = '<section class="settings-card account-settings-card"><div class="settings-card-heading"><div><h2>Account Information</h2><p>' + (demo ? "Sample account for Demo Mode." : "Your signed-in account details.") + '</p></div></div>' +
       '<div class="settings-identity"><span class="avatar settings-avatar">' + esc(initials) + '</span><div class="settings-identity-copy"><h3>' + esc(name) + '</h3><p>' + esc(email) + '</p></div></div>' +
-      '<dl class="settings-account-details"><div><dt>Role</dt><dd>' + esc(role) + '</dd></div><div><dt>Account ID</dt><dd>' + esc(accountId) + '</dd></div><div><dt>Status</dt><dd><span class="badge-soft ' + (isActive ? '' : 'danger') + '">' + (isActive ? "Active" : "Inactive") + '</span></dd></div></dl></section>';
+      '<dl class="settings-account-details"><div><dt>Role</dt><dd>' + esc(role) + '</dd></div><div><dt>Account ID</dt><dd>' + esc(accountId) + '</dd></div><div><dt>Status</dt><dd><span class="badge-soft ' + (isActive ? '' : 'danger') + '">' + (isActive ? "Active" : "Inactive") + '</span></dd></div></dl>' +
+      (demo ? '' : '<form class="settings-profile-form" data-profile-form><label class="form-label" for="management-profile-name">Full name</label><input class="form-control" id="management-profile-name" name="full_name" maxlength="120" value="' + esc(authUser.full_name || '') + '" required><label class="form-label mt-3" for="management-profile-phone">Mobile phone</label><input class="form-control" id="management-profile-phone" name="phone" type="tel" maxlength="32" value="' + esc(authUser.phone || '') + '" placeholder="0912345678"><div class="d-flex align-items-center gap-3 mt-3"><button class="btn btn-success" type="submit">Save profile</button><span class="small text-secondary" data-profile-message role="status" aria-live="polite"></span></div></form>') + '</section>';
     var selectedTheme = window.ManagementTheme.get();
     var appearance = '<section class="settings-card appearance-settings-card"><div class="settings-card-heading"><div><h2>Appearance</h2><p>Choose a theme for the management workspace.</p></div><i class="bi bi-palette settings-section-icon" aria-hidden="true"></i></div><div class="settings-theme-options" role="group" aria-label="Color theme"><button type="button" class="settings-theme-choice" data-theme-choice="light" aria-pressed="' + (selectedTheme === "light") + '"><i class="bi bi-sun" aria-hidden="true"></i><span>Light</span></button><button type="button" class="settings-theme-choice" data-theme-choice="dark" aria-pressed="' + (selectedTheme === "dark") + '"><i class="bi bi-moon-stars" aria-hidden="true"></i><span>Dark</span></button></div><p class="settings-theme-feedback" role="status" data-theme-status>Theme preference is saved on this device.</p></section>';
     return heading(active) + '<div class="settings-layout">' + account + appearance + '</div>';
@@ -1962,6 +1964,27 @@
         toast(el.dataset.toast);
       });
     });
+    var profileForm = document.querySelector("[data-profile-form]");
+    if (profileForm) profileForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (!profileForm.reportValidity() || !authUser) return;
+      var button = profileForm.querySelector('[type="submit"]');
+      var message = profileForm.querySelector("[data-profile-message]");
+      var values = {
+        full_name: profileForm.elements.full_name.value.trim(),
+        phone: profileForm.elements.phone.value.trim() || null
+      };
+      button.disabled = true;
+      message.textContent = "Saving…";
+      window.CourtApi.updateCurrentUser(values).then(function (user) {
+        authUser = user;
+        render();
+        toast("Profile saved.");
+      }).catch(function (error) {
+        message.textContent = error.message || "Could not save profile.";
+        message.classList.add("text-danger");
+      }).finally(function () { button.disabled = false; });
+    });
     document.querySelectorAll("[data-pending-auth]").forEach(function (el) {
       el.addEventListener("click", function () {
         toast("This write action is not available for the current account.");
@@ -2085,7 +2108,18 @@
           }).catch(function (error) { toast(adminApiErrorMessage(error, "status")); }).finally(function () { button.disabled = false; });
         }
         if (nextActive) saveStatus();
-        else showActionConfirmation("Deactivate account", "This prevents new login. Existing tokens may remain valid until they expire.", "Deactivate", saveStatus);
+        else showActionConfirmation("Deactivate account", "This prevents new login and immediately revokes the account's active tokens.", "Deactivate", saveStatus);
+      });
+    });
+    document.querySelectorAll("[data-admin-user-role-save]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var select = document.querySelector('[data-admin-user-role-value][data-user-id="' + button.dataset.userId + '"]');
+        if (!select) return;
+        button.disabled = true;
+        window.AdminManagementApi.setUserRole(button.dataset.userId, select.value).then(function () {
+          toast("Account role updated.");
+          return loadAdminPage("users", adminUsersFilters);
+        }).catch(function (error) { toast(adminApiErrorMessage(error, "role")); }).finally(function () { button.disabled = false; });
       });
     });
     var bookingSearchInput = document.querySelector("[data-booking-search]");

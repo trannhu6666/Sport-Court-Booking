@@ -3,19 +3,22 @@
 
   var config = window.ManagementConfig || {};
   var gatewayBasePath = String(config.gatewayBasePath || "").replace(/\/+$/, "");
-  var tokenKey = "managementAccessToken";
 
   function readToken() {
-    try { return window.sessionStorage.getItem(tokenKey) || ""; }
-    catch (error) { return ""; }
+    try {
+      return window.AUTH && typeof window.AUTH.getAccessToken === "function" ? window.AUTH.getAccessToken() : "";
+    } catch (error) { return ""; }
   }
 
-  function setToken(token) {
-    window.sessionStorage.setItem(tokenKey, token);
+  function setToken(token, user, expiresIn) {
+    if (!window.AUTH || typeof window.AUTH.setSession !== "function") {
+      throw new Error("The shared authentication adapter is unavailable.");
+    }
+    window.AUTH.setSession(token, user, expiresIn);
   }
 
   function clearToken() {
-    window.sessionStorage.removeItem(tokenKey);
+    if (window.AUTH && typeof window.AUTH.clearSession === "function") window.AUTH.clearSession();
   }
 
   function errorMessage(detail, fallback) {
@@ -53,6 +56,7 @@
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           if (response.status === 401 && path !== "/api/v1/auth/login") {
+            clearToken();
             window.dispatchEvent(new window.CustomEvent("management:unauthorized"));
           }
           throw new ApiError(response.status, body.detail, response.status + " " + response.statusText);
@@ -76,8 +80,16 @@
     login: function (email, password) {
       return request("/api/v1/auth/login", { method: "POST", body: { email: email, password: password }, auth: false });
     },
+    updateCurrentUser: function (profile) {
+      if (!window.AUTH || typeof window.AUTH.updateCurrentUser !== "function") {
+        return Promise.reject(new Error("The shared authentication adapter is unavailable."));
+      }
+      return window.AUTH.updateCurrentUser(profile);
+    },
     setAccessToken: setToken,
     clearAccessToken: clearToken,
-    hasAccessToken: function () { return !!readToken(); }
+    hasAccessToken: function () {
+      return !!(window.AUTH && typeof window.AUTH.hasAccessToken === "function" && window.AUTH.hasAccessToken());
+    }
   };
 })();
