@@ -4,79 +4,119 @@ services:
     container_name: soa-auth-db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${AUTH_DB_NAME}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      MYSQL_DATABASE: ${AUTH_DB_NAME:?Set AUTH_DB_NAME in the repository .env}
+      MYSQL_USER: ${AUTH_DB_USER:?Set AUTH_DB_USER in the repository .env}
+      MYSQL_PASSWORD: ${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD in the repository .env}
     volumes:
       - auth_db_data:/var/lib/mysql
-      - ./database/auth:/docker-entrypoint-initdb.d
     healthcheck:
-      test: [ "CMD", "mysqladmin", "--protocol=TCP", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}" ]
+      test: [ "CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_ROOT_PASSWORD}\" mysqladmin --protocol=TCP ping -h 127.0.0.1 -u root --silent" ]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 120s
 
   court-db:
     image: mysql:8.0
     container_name: soa-court-db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${COURT_DB_NAME}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      MYSQL_DATABASE: ${COURT_DB_NAME:?Set COURT_DB_NAME in the repository .env}
+      MYSQL_USER: ${COURT_DB_USER:?Set COURT_DB_USER in the repository .env}
+      MYSQL_PASSWORD: ${COURT_DB_PASSWORD:?Set COURT_DB_PASSWORD in the repository .env}
     volumes:
       - court_db_data:/var/lib/mysql
-      - ./database/court:/docker-entrypoint-initdb.d
     healthcheck:
-      test: [ "CMD", "mysqladmin", "--protocol=TCP", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}" ]
+      test: [ "CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_ROOT_PASSWORD}\" mysqladmin --protocol=TCP ping -h 127.0.0.1 -u root --silent" ]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 120s
 
   booking-db:
     image: mysql:8.0
     container_name: soa-booking-db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${BOOKING_DB_NAME}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      MYSQL_DATABASE: ${BOOKING_DB_NAME:?Set BOOKING_DB_NAME in the repository .env}
+      MYSQL_USER: ${BOOKING_DB_USER:?Set BOOKING_DB_USER in the repository .env}
+      MYSQL_PASSWORD: ${BOOKING_DB_PASSWORD:?Set BOOKING_DB_PASSWORD in the repository .env}
     volumes:
       - booking_db_data:/var/lib/mysql
-      - ./database/booking:/docker-entrypoint-initdb.d
     healthcheck:
-      test: [ "CMD", "mysqladmin", "--protocol=TCP", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}" ]
+      test: [ "CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_ROOT_PASSWORD}\" mysqladmin --protocol=TCP ping -h 127.0.0.1 -u root --silent" ]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 120s
 
   payment-db:
     image: mysql:8.0
     container_name: soa-payment-db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${PAYMENT_DB_NAME}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      MYSQL_DATABASE: ${PAYMENT_DB_NAME:?Set PAYMENT_DB_NAME in the repository .env}
+      MYSQL_USER: ${PAYMENT_DB_USER:?Set PAYMENT_DB_USER in the repository .env}
+      MYSQL_PASSWORD: ${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in the repository .env}
     volumes:
       - payment_db_data:/var/lib/mysql
-      - ./database/payment:/docker-entrypoint-initdb.d
     healthcheck:
-      test: [ "CMD", "mysqladmin", "--protocol=TCP", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}" ]
+      test: [ "CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_ROOT_PASSWORD}\" mysqladmin --protocol=TCP ping -h 127.0.0.1 -u root --silent" ]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 120s
+
+  db-migrations:
+    image: mysql:8.0
+    entrypoint: ["/bin/sh", "/migrations/apply.sh"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      AUTH_DB_NAME: ${AUTH_DB_NAME}
+      COURT_DB_NAME: ${COURT_DB_NAME}
+      BOOKING_DB_NAME: ${BOOKING_DB_NAME}
+      PAYMENT_DB_NAME: ${PAYMENT_DB_NAME}
+    volumes:
+      - ./database:/migrations:ro
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      court-db:
+        condition: service_healthy
+      booking-db:
+        condition: service_healthy
+      payment-db:
+        condition: service_healthy
+    restart: "no"
 
   auth-service:
     build:
       context: ./services/auth-service
     container_name: soa-auth-service
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
-      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@auth-db:3306/${AUTH_DB_NAME}
+      DATABASE_URL: mysql+pymysql://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@auth-db:3306/${AUTH_DB_NAME}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the repository .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-sport-court-auth}
+      AUTH_JWT_TTL_SECONDS: ${AUTH_JWT_TTL_SECONDS:-3600}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in the repository .env}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      AUTH_CORS_ORIGINS: ${AUTH_CORS_ORIGINS:-*}
+      AUTH_SEED_ADMIN_EMAIL: ${AUTH_SEED_ADMIN_EMAIL:-}
+      AUTH_SEED_ADMIN_PASSWORD: ${AUTH_SEED_ADMIN_PASSWORD:-}
+      AUTH_SEED_ADMIN_NAME: ${AUTH_SEED_ADMIN_NAME:-System Administrator}
     ports:
       - "8001:8001"
     depends_on:
       auth-db:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')" ]
       interval: 10s
@@ -89,11 +129,18 @@ services:
       context: ./services/court-service
     container_name: soa-court-service
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
       TZ: Asia/Ho_Chi_Minh
-      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@court-db:3306/${COURT_DB_NAME}
+      DATABASE_URL: mysql+pymysql://${COURT_DB_USER}:${COURT_DB_PASSWORD}@court-db:3306/${COURT_DB_NAME}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the repository .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-sport-court-auth}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in the repository .env}
+      BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL:-http://booking-service:8003}
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://auth-service:8001}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
     ports:
       - "8002:8002"
     volumes:
@@ -101,6 +148,8 @@ services:
     depends_on:
       court-db:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')" ]
       interval: 10s
@@ -112,15 +161,28 @@ services:
       context: ./services/booking-service
     container_name: soa-booking-service
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
-      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@booking-db:3306/${BOOKING_DB_NAME}
+      DATABASE_URL: mysql+pymysql://${BOOKING_DB_USER}:${BOOKING_DB_PASSWORD}@booking-db:3306/${BOOKING_DB_NAME}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the repository .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-sport-court-auth}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in the repository .env}
+      COURT_SERVICE_URL: ${COURT_SERVICE_URL:-http://court-service:8002}
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:-http://payment-service:8004}
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://auth-service:8001}
+      BOOKING_SMTP_HOST: ${BOOKING_SMTP_HOST:-}
+      BOOKING_SMTP_PORT: ${BOOKING_SMTP_PORT:-587}
+      BOOKING_SMTP_USERNAME: ${BOOKING_SMTP_USERNAME:-}
+      BOOKING_SMTP_APP_PASSWORD: ${BOOKING_SMTP_APP_PASSWORD:-}
+      BOOKING_SMTP_FROM: ${BOOKING_SMTP_FROM:-}
+      BOOKING_SMTP_STARTTLS: ${BOOKING_SMTP_STARTTLS:-true}
     ports:
       - "8003:8003"
     depends_on:
       booking-db:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       court-service:
         condition: service_healthy
     healthcheck:
@@ -135,15 +197,26 @@ services:
       context: ./services/payment-service
     container_name: soa-payment-service
     restart: unless-stopped
-    env_file:
-      - .env
     environment:
-      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD}@payment-db:3306/${PAYMENT_DB_NAME}
+      DATABASE_URL: mysql+pymysql://${PAYMENT_DB_USER}:${PAYMENT_DB_PASSWORD}@payment-db:3306/${PAYMENT_DB_NAME}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the repository .env}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-sport-court-auth}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in the repository .env}
+      BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL:-http://booking-service:8003}
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+      VNPAY_PAYMENT_URL: ${VNPAY_PAYMENT_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-}
+      VNPAY_IPN_URL: ${VNPAY_IPN_URL:-}
+      VNPAY_FRONTEND_RETURN_URL: ${VNPAY_FRONTEND_RETURN_URL:-}
     ports:
       - "8004:8004"
     depends_on:
       payment-db:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       booking-service:
         condition: service_healthy
     healthcheck:

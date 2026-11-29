@@ -185,3 +185,24 @@ WHERE c.id BETWEEN 1 AND 4
         AND existing.start_time < '11:00:00'
         AND existing.end_time > '10:00:00'
   );
+
+INSERT INTO time_slots (court_id, slot_date, start_time, end_time, status, version)
+SELECT c.id,
+       DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY),
+       '11:00:00', '12:00:00', 'AVAILABLE', 1
+FROM courts c
+JOIN venues v ON v.id = c.venue_id
+WHERE c.id BETWEEN 1 AND 4
+  AND c.status = 'ACTIVE'
+  AND v.status = 'ACTIVE'
+  AND ((c.id = 1 AND c.name = 'Badminton Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 2 AND c.name = 'Badminton Court 2' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 3 AND c.name = 'Pickleball Court 1' AND v.id = 1 AND v.name = 'Saigon Sports Arena')
+    OR (c.id = 4 AND c.name = 'Football Pitch 5v5' AND v.id = 2 AND v.name = 'Greenfield Sports Complex'))
+  AND NOT EXISTS (
+      SELECT 1 FROM time_slots existing
+      WHERE existing.court_id = c.id
+        AND existing.slot_date = DATE_ADD(DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), INTERVAL 1 DAY)
+        AND existing.start_time < '12:00:00'
+        AND existing.end_time > '11:00:00'
+  );
