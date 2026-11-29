@@ -2,6 +2,7 @@ from datetime import date, datetime
 import io
 from typing import Any, Dict, List, Optional
 import uuid
+from zoneinfo import ZoneInfo
 import cloudinary
 import cloudinary.uploader
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -374,7 +375,7 @@ def generate_court_slots(
 ):
     get_owned_court(db, court_id, user["user_id"])
 
-    if data.slot_date < date.today():
+    if data.slot_date < datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot generate slots for a past date",

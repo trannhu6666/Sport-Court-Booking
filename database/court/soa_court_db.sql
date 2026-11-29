@@ -53,6 +53,53 @@ CREATE TABLE IF NOT EXISTS time_slots (
     INDEX idx_time_slots_court_date (court_id, slot_date)
 );
 
+-- Additive HOLD-session tables. Existing time_slots rows remain unchanged;
+-- active_slot_id provides a MySQL uniqueness fence for one live session per slot.
+CREATE TABLE IF NOT EXISTS hold_sessions (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    customer_id BIGINT NOT NULL,
+    court_id BIGINT NOT NULL,
+    slot_date DATE NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    created_at DATETIME NOT NULL COMMENT 'UTC instant stored without timezone metadata',
+    expires_at DATETIME NOT NULL COMMENT 'UTC instant stored without timezone metadata',
+    version INT NOT NULL DEFAULT 1,
+    INDEX idx_hold_sessions_customer (customer_id),
+    INDEX idx_hold_sessions_expiry (status, expires_at)
+);
+
+CREATE TABLE IF NOT EXISTS hold_session_slots (
+    session_id VARCHAR(36) NOT NULL,
+    slot_id BIGINT NOT NULL,
+    active_slot_id BIGINT NULL,
+    state VARCHAR(20) NOT NULL,
+    court_id BIGINT NOT NULL,
+    venue_id BIGINT NOT NULL,
+    slot_date DATE NOT NULL,
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    price_per_hour DECIMAL(12, 2) NOT NULL,
+    total_amount DECIMAL(12, 2) NOT NULL,
+    created_at DATETIME NOT NULL COMMENT 'UTC instant stored without timezone metadata',
+    updated_at DATETIME NOT NULL COMMENT 'UTC instant stored without timezone metadata',
+    PRIMARY KEY (session_id, slot_id),
+    UNIQUE KEY uq_hold_session_active_slot (active_slot_id),
+    INDEX idx_hold_session_slots_slot (slot_id),
+    CONSTRAINT fk_hold_session_slots_session FOREIGN KEY (session_id) REFERENCES hold_sessions(id),
+    CONSTRAINT fk_hold_session_slots_slot FOREIGN KEY (slot_id) REFERENCES time_slots(id)
+);
+
+CREATE TABLE IF NOT EXISTS hold_operations (
+    idempotency_key VARCHAR(100) NOT NULL PRIMARY KEY,
+    operation_type VARCHAR(30) NOT NULL,
+    payload_hash CHAR(64) NOT NULL,
+    session_id VARCHAR(36) NULL,
+    response_payload JSON NOT NULL,
+    created_at DATETIME NOT NULL COMMENT 'UTC instant stored without timezone metadata',
+    INDEX idx_hold_operations_session (session_id),
+    CONSTRAINT fk_hold_operations_session FOREIGN KEY (session_id) REFERENCES hold_sessions(id)
+);
+
 CREATE TABLE IF NOT EXISTS court_reviews (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     court_id BIGINT NOT NULL,

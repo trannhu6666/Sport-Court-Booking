@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -19,6 +19,9 @@ class Booking(Base):
     court_name: Mapped[str | None] = mapped_column(String(150))
     slot_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     hold_id: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    hold_session_id: Mapped[str | None] = mapped_column(String(36), unique=True)
+    hold_session_status: Mapped[str | None] = mapped_column(String(20))
+    create_idempotency_key: Mapped[str | None] = mapped_column(String(52), unique=True)
     start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     end_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
@@ -37,6 +40,28 @@ class Booking(Base):
     qr_token: Mapped["BookingQRToken | None"] = relationship(back_populates="booking", uselist=False)
     email_logs: Mapped[list["EmailLog"]] = relationship(back_populates="booking")
     checkin_logs: Mapped[list["CheckinLog"]] = relationship(back_populates="booking")
+    slots: Mapped[list["BookingSlot"]] = relationship(
+        back_populates="booking", cascade="all, delete-orphan", order_by="BookingSlot.start_time"
+    )
+
+
+class BookingSlot(Base):
+    __tablename__ = "booking_slots"
+    __table_args__ = (UniqueConstraint("booking_id", "slot_id", name="uq_booking_slot"),)
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=False, index=True)
+    slot_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    venue_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    court_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    slot_date: Mapped[date] = mapped_column(Date, nullable=False)
+    start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    end_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    price_per_hour: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+
+    booking: Mapped[Booking] = relationship(back_populates="slots")
 
 
 class BookingQRToken(Base):

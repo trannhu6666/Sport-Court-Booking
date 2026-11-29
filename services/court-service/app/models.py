@@ -2,14 +2,18 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CHAR,
     Column,
     Date,
     DateTime,
+    JSON,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Time,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -93,6 +97,71 @@ class TimeSlot(Base):
     version = Column(Integer, nullable=False, default=1)
 
     court = relationship("Court", back_populates="time_slots")
+
+
+class HoldSession(Base):
+    __tablename__ = "hold_sessions"
+    __table_args__ = (
+        Index("idx_hold_sessions_customer", "customer_id"),
+        Index("idx_hold_sessions_expiry", "status", "expires_at"),
+    )
+
+    id = Column(String(36), primary_key=True)
+    customer_id = Column(BigInteger, nullable=False)
+    court_id = Column(BigInteger, nullable=False)
+    slot_date = Column(Date, nullable=False)
+    status = Column(String(20), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    version = Column(Integer, nullable=False, default=1)
+
+
+class HoldSessionSlot(Base):
+    __tablename__ = "hold_session_slots"
+    __table_args__ = (
+        UniqueConstraint("active_slot_id", name="uq_hold_session_active_slot"),
+        Index("idx_hold_session_slots_slot", "slot_id"),
+    )
+
+    session_id = Column(
+        String(36),
+        ForeignKey("hold_sessions.id", name="fk_hold_session_slots_session"),
+        primary_key=True,
+    )
+    slot_id = Column(
+        BigInteger,
+        ForeignKey("time_slots.id", name="fk_hold_session_slots_slot"),
+        primary_key=True,
+    )
+    # NULL after release; uniqueness on the active value is the DB-level fence
+    # that prevents two sessions from owning one slot at the same time.
+    active_slot_id = Column(BigInteger, nullable=True)
+    state = Column(String(20), nullable=False)
+    court_id = Column(BigInteger, nullable=False)
+    venue_id = Column(BigInteger, nullable=False)
+    slot_date = Column(Date, nullable=False)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    price_per_hour = Column(Numeric(12, 2), nullable=False)
+    total_amount = Column(Numeric(12, 2), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
+class HoldOperation(Base):
+    __tablename__ = "hold_operations"
+    __table_args__ = (Index("idx_hold_operations_session", "session_id"),)
+
+    idempotency_key = Column(String(100), primary_key=True)
+    operation_type = Column(String(30), nullable=False)
+    payload_hash = Column(CHAR(64), nullable=False)
+    session_id = Column(
+        String(36),
+        ForeignKey("hold_sessions.id", name="fk_hold_operations_session"),
+        nullable=True,
+    )
+    response_payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False)
 
 
 class CourtReview(Base):

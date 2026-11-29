@@ -74,7 +74,8 @@ def test_court_hold_uses_tv2_contract_and_parses_slot_response(monkeypatch):
     assert method == "POST"
     assert url == "http://court-service:8002/internal/api/v1/slots/5/hold"
     assert kwargs["json"] == {"hold_minutes": 10}
-    assert kwargs["headers"] == {"X-Internal-Token": "internal-token"}
+    assert kwargs["headers"]["X-Internal-Token"] == "internal-token"
+    assert kwargs["headers"]["Idempotency-Key"].startswith("legacy-")
     assert kwargs["timeout"] == 5
 
 
@@ -107,7 +108,8 @@ def test_court_confirm_and_release_use_slot_id_and_validate_success(monkeypatch)
         ("POST", "http://court-service:8002/internal/api/v1/slots/5/confirm"),
         ("POST", "http://court-service:8002/internal/api/v1/slots/5/release"),
     ]
-    assert all(kwargs["headers"] == {"X-Internal-Token": "internal-token"} for _, _, kwargs in calls)
+    assert all(kwargs["headers"]["X-Internal-Token"] == "internal-token" for _, _, kwargs in calls)
+    assert all(kwargs["headers"]["Idempotency-Key"] for _, _, kwargs in calls)
 
 
 @pytest.mark.parametrize(("status_code", "expected"), [(404, 404), (409, 409), (401, 503), (403, 503), (500, 503)])
@@ -258,4 +260,185 @@ def test_invalid_or_mismatched_ownership_response_fails_closed(monkeypatch):
     )
     with pytest.raises(HTTPException) as exc:
         integrations.VenueOwnershipGateway().owns(8, 23)
+    assert exc.value.status_code == 502
+
+
+def hold_session_response(slot_ids=(5, 6), status="ACTIVE"):
+    return {
+        "hold_session_id": "8c2f6dd0-0b81-49ab-a652-c9bb3dbce113",
+        "customer_id": 17,
+        "status": status,
+        "created_at": "2026-11-29T10:00:00Z",
+        "expires_at": "2026-11-29T10:10:00Z",
+        "version": 1,
+        "slots": [
+            {"slot_id": slot_id, "court_id": 4, "venue_id": 3, "slot_date": "2026-12-01",
+             "start_time": "13:00:00", "end_time": "14:00:00", "price_per_hour": "250000.00",
+             "total_amount": "250000.00", "status": "HELD"}
+            for slot_id in slot_ids
+        ],
+    }
+
+
+def test_hold_session_mutations_use_actual_paths_payloads_and_idempotency(monkeypatch):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="shared-test-token"))
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return CourtResponse(body=hold_session_response())
+
+    monkeypatch.setattr(integrations.httpx, "request", request)
+    gateway = integrations.CourtGateway()
+    result = gateway.create_session(17, [5, 6], "create-key")
+
+    assert result["held_slot_ids"] == [5, 6]
+    assert result["total_amount"] == Decimal("500000.00")
+    method, url, kwargs = calls[0]
+    assert method == "POST"
+    assert url == "http://court-service:8002/internal/api/v1/hold-sessions"
+    assert kwargs["json"] == {"customer_id": 17, "slot_ids": [5, 6]}
+    assert kwargs["headers"] == {
+        "X-Internal-Token": "shared-test-token", "Idempotency-Key": "create-key"
+    }
+    assert kwargs["timeout"] == 5
+    assert result["slots"][0]["start_time"] == datetime.fromisoformat("2026-12-01T06:00:00")
+
+
+@pytest.mark.parametrize(("status_code", "expected"), [(403, 503), (404, 404), (409, 409), (500, 503)])
+def test_hold_session_error_mapping(monkeypatch, status_code, expected):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="test"))
+    monkeypatch.setattr(integrations.httpx, "request", lambda *args, **kwargs: CourtResponse(status_code, {}))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().create_session(17, [5], "request-key")
+    assert exc.value.status_code == expected
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("offline"), httpx.TimeoutException("timeout")])
+def test_hold_session_transport_failure_is_unavailable(monkeypatch, error):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="test"))
+    monkeypatch.setattr(integrations.httpx, "request", lambda *args, **kwargs: (_ for _ in ()).throw(error))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().create_session(17, [5], "request-key")
+    assert exc.value.status_code == 503
+
+
+def test_hold_session_requires_internal_token(monkeypatch):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token=""))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().create_session(17, [5], "request-key")
+    assert exc.value.status_code == 503
+
+
+def test_hold_session_mutation_routes_and_headers(monkeypatch):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="shared-token"))
+    bodies = [
+        hold_session_response((5, 6, 7)),
+        hold_session_response((5, 6)),
+        hold_session_response((5, 6)),
+        hold_session_response((5, 6), "CHECKOUT"),
+        hold_session_response((5, 6), "CONFIRMED"),
+    ]
+    bodies[1]["slots"][0]["status"] = "RELEASED"
+    bodies[2]["status"] = "RELEASED"
+    for item in bodies[2]["slots"]:
+        item["status"] = "RELEASED"
+    for item in bodies[4]["slots"]:
+        item["status"] = "CONFIRMED"
+    responses = iter(bodies)
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return CourtResponse(body=next(responses))
+
+    monkeypatch.setattr(integrations.httpx, "request", request)
+    gateway = integrations.CourtGateway()
+    gateway.add_session_slots("session", 17, [7], "add-key")
+    gateway.release_session_slot("session", 5, 17, "release-slot-key")
+    gateway.release_session("session", 17, "release-all-key")
+    gateway.claim_session("session", 17, [5, 6], "claim-key")
+    gateway.confirm_session("session", 17, [5, 6], "confirm-key")
+
+    assert [call[1] for call in calls] == [
+        "http://court-service:8002/internal/api/v1/hold-sessions/session/slots",
+        "http://court-service:8002/internal/api/v1/hold-sessions/session/slots/5/release",
+        "http://court-service:8002/internal/api/v1/hold-sessions/session/release",
+        "http://court-service:8002/internal/api/v1/hold-sessions/session/claim",
+        "http://court-service:8002/internal/api/v1/hold-sessions/session/confirm",
+    ]
+    assert all(call[0] == "POST" for call in calls)
+    assert [call[2]["headers"]["Idempotency-Key"] for call in calls] == [
+        "add-key", "release-slot-key", "release-all-key", "claim-key", "confirm-key"
+    ]
+    assert calls[0][2]["json"] == {"customer_id": 17, "slot_ids": [7]}
+    assert calls[-1][2]["json"] == {"customer_id": 17, "expected_slot_ids": [5, 6]}
+
+
+def test_cancel_confirmed_session_uses_dedicated_court_endpoint(monkeypatch):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="shared-token"))
+    body = hold_session_response((5, 6), "RELEASED")
+    for slot in body["slots"]:
+        slot["status"] = "RELEASED"
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return CourtResponse(body=body)
+
+    monkeypatch.setattr(integrations.httpx, "request", request)
+    snapshot = integrations.CourtGateway().cancel_confirmed_session("session-123", 17, "cancel-key")
+
+    assert snapshot["status"] == "RELEASED"
+    assert snapshot["active_slot_ids"] == []
+    assert calls[0][0] == "POST"
+    assert calls[0][1] == "http://court-service:8002/internal/api/v1/hold-sessions/session-123/cancel-confirmed"
+    assert calls[0][2]["json"] == {"customer_id": 17}
+    assert calls[0][2]["headers"] == {
+        "X-Internal-Token": "shared-token", "Idempotency-Key": "cancel-key"
+    }
+    assert calls[0][2]["timeout"] == 5
+
+
+def test_cancel_confirmed_session_rejects_non_released_snapshot(monkeypatch):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="shared-token"))
+    monkeypatch.setattr(
+        integrations.httpx, "request",
+        lambda *args, **kwargs: CourtResponse(body=hold_session_response((5, 6), "CONFIRMED")),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().cancel_confirmed_session("session-123", 17, "cancel-key")
+
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("body", [None, [], {"hold_session_id": "x"},
+                                  {**hold_session_response(), "customer_id": 18},
+                                  {**hold_session_response(), "expires_at": "2026-11-29T10:10:00"}])
+def test_hold_session_malformed_or_wrong_owner_response_fails_closed(monkeypatch, body):
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="test"))
+    monkeypatch.setattr(integrations.httpx, "request", lambda *args, **kwargs: CourtResponse(body=body))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().create_session(17, [5, 6], "request-key")
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("field,value", [("court_id", 9), ("slot_date", "2026-12-02")])
+def test_hold_session_rejects_mixed_court_or_local_date(monkeypatch, field, value):
+    body = hold_session_response()
+    body["slots"][1][field] = value
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        court_service_url="http://court-service:8002", internal_service_token="test"))
+    monkeypatch.setattr(integrations.httpx, "request", lambda *args, **kwargs: CourtResponse(body=body))
+    with pytest.raises(HTTPException) as exc:
+        integrations.CourtGateway().create_session(17, [5, 6], "request-key")
     assert exc.value.status_code == 502

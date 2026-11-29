@@ -1,17 +1,19 @@
 from datetime import date, datetime, time, timedelta, timezone
 import hashlib
+import logging
 import secrets
 from secrets import token_hex
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import get_settings
 from app.integrations import CourtGateway, VenueOwnershipGateway
-from app.models import Booking, BookingQRToken, CheckinLog, EmailLog
+from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog
 from app.notifications import send_confirmation_email
 from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerRevenueRead, PaymentContext, PaymentResult
 from app.security import Principal, current_principal, require_internal
@@ -19,6 +21,7 @@ from app.security import Principal, current_principal, require_internal
 router = APIRouter()
 court_gateway = CourtGateway()
 ownership_gateway = VenueOwnershipGateway()
+logger = logging.getLogger(__name__)
 ACTIVE_STATUSES = ("PENDING_PAYMENT", "CONFIRMATION_PENDING", "CONFIRMED", "CHECKED_IN")
 
 
@@ -36,9 +39,97 @@ def _expire_if_needed(booking: Booking, db: Session) -> None:
         booking.status = "EXPIRED"
         db.commit()
     if booking.status == "EXPIRED":
-        # Court release is idempotent for an AVAILABLE slot. Retry it on later
-        # reads if an earlier request could not reach Court; never hide failure.
-        court_gateway.release(booking.slot_id)
+        if booking.hold_session_id:
+            snapshot = court_gateway.release_session(
+                booking.hold_session_id, booking.customer_id,
+                f"booking:{booking.booking_code}:expire-release",
+            )
+            snapshot = court_gateway.get_session(booking.hold_session_id, booking.customer_id)
+            if snapshot["status"] not in {"EXPIRED", "RELEASED"} or snapshot["held_slot_ids"]:
+                raise HTTPException(503, "Court has not released the expired HOLD session")
+            _sync_session_snapshot(db, booking, snapshot)
+            db.commit()
+        else:
+            # Legacy one-slot bookings still use the original Court slot API.
+            court_gateway.release(booking.slot_id, f"booking:{booking.booking_code}:legacy-expire-release")
+
+
+def _booking_slot_ids(booking: Booking, include_confirmed: bool = False) -> list[int]:
+    allowed = {"HELD", "CONFIRMED"} if include_confirmed else {"HELD"}
+    if booking.slots:
+        return sorted(slot.slot_id for slot in booking.slots if slot.status in allowed)
+    return [booking.slot_id]
+
+
+def _booking_all_slot_ids(booking: Booking) -> list[int]:
+    return sorted(slot.slot_id for slot in booking.slots) if booking.slots else [booking.slot_id]
+
+
+def _sync_session_snapshot(db: Session, booking: Booking, snapshot: dict) -> None:
+    by_id = {slot.slot_id: slot for slot in booking.slots}
+    for data in snapshot["slots"]:
+        row = by_id.get(int(data["slot_id"]))
+        if row is None:
+            row = BookingSlot(booking=booking, slot_id=int(data["slot_id"]))
+            db.add(row)
+        row.venue_id = int(data["venue_id"])
+        row.court_id = int(data["court_id"])
+        row.slot_date = data["slot_date"]
+        row.start_time = data["start_time"]
+        row.end_time = data["end_time"]
+        row.price_per_hour = data["price_per_hour"]
+        row.total_amount = data["total_amount"]
+        row.status = data["status"]
+    booking.hold_session_id = snapshot["hold_session_id"]
+    booking.hold_session_status = snapshot["status"]
+    booking.hold_expires_at = snapshot["expires_at"]
+    held = [slot for slot in snapshot["slots"] if slot["status"] in {"HELD", "CONFIRMED"}]
+    if held:
+        held.sort(key=lambda slot: (slot["start_time"], slot["slot_id"]))
+        booking.slot_id = int(held[0]["slot_id"])
+        booking.start_time = min(slot["start_time"] for slot in held)
+        booking.end_time = max(slot["end_time"] for slot in held)
+        booking.total_amount = sum((slot["total_amount"] for slot in held), start=0)
+    else:
+        booking.total_amount = 0
+
+
+def _idempotency_key(value: str | None, operation: str) -> str:
+    source = value or uuid4().hex
+    digest = hashlib.sha256(f"{operation}:{source}".encode("utf-8")).hexdigest()[:48]
+    return f"bkg-{digest}"
+
+
+def _release_new_session(snapshot: dict, customer_id: int, booking_code: str) -> tuple[bool, str | None]:
+    session_id = snapshot.get("hold_session_id")
+    try:
+        released = court_gateway.release_session(
+            session_id, customer_id,
+            f"booking:{booking_code}:compensate-release",
+        )
+        if (
+            released.get("status") != "RELEASED"
+            or released.get("held_slot_ids")
+            or released.get("active_slot_ids")
+        ):
+            reason = "release_response_not_fully_released"
+        else:
+            current = court_gateway.get_session(session_id, customer_id)
+            if (
+                current.get("status") == "RELEASED"
+                and not current.get("held_slot_ids")
+                and not current.get("active_slot_ids")
+            ):
+                return True, None
+            reason = "current_session_not_fully_released"
+    except Exception as exc:
+        reason = f"court_error_{getattr(exc, 'status_code', 'unknown')}"
+    logger.warning("Court HOLD compensation needs reconciliation (session_id=%s, reason=%s)", session_id, reason)
+    return False, reason
+
+
+def _require_current_session(session_id: str, customer_id: int) -> dict:
+    return court_gateway.get_session(session_id, customer_id)
 
 
 def _complete_if_needed(booking: Booking, db: Session) -> None:
@@ -100,49 +191,290 @@ def _record_checkin(db: Session, owner_id: int, booking_id: int | None, result: 
 
 
 @router.post("/api/v1/bookings", response_model=BookingRead, status_code=201, tags=["bookings"])
-def create_booking(payload: BookingCreate, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+def create_booking(
+    payload: BookingCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
     if principal.role != "CUSTOMER":
         raise HTTPException(403, "Customers only")
-    for existing in db.scalars(select(Booking).where(Booking.customer_id == principal.user_id, Booking.slot_id == payload.slot_id, Booking.status.in_(ACTIVE_STATUSES))):
+    selected_ids = payload.selected_slot_ids
+    request_key = _idempotency_key(idempotency_key, f"create:{principal.user_id}")
+    if idempotency_key:
+        replay = db.scalar(select(Booking).where(Booking.create_idempotency_key == request_key))
+        if replay:
+            if _booking_all_slot_ids(replay) != sorted(selected_ids):
+                raise HTTPException(409, "Idempotency-Key was already used for another slot selection")
+            return replay
+    active_child_bookings = select(BookingSlot.booking_id).where(BookingSlot.slot_id.in_(selected_ids))
+    existing_bookings = db.scalars(select(Booking).where(
+        Booking.status.in_(ACTIVE_STATUSES),
+        or_(Booking.slot_id.in_(selected_ids), Booking.id.in_(active_child_bookings)),
+    ))
+    for existing in existing_bookings:
         _expire_if_needed(existing, db)
         _complete_if_needed(existing, db)
         if existing.status in ACTIVE_STATUSES:
-            raise HTTPException(409, "An active booking already exists for this slot")
-    hold = court_gateway.hold(payload.slot_id)
-    now = utcnow()
-    expiry = hold["hold_expires_at"]
-    if expiry.tzinfo:
-        expiry = expiry.astimezone(timezone.utc).replace(tzinfo=None)
-    if expiry <= now:
-        court_gateway.release(int(hold["slot_id"]))
-        raise HTTPException(502, "Court returned an expired hold")
-    expiry = min(expiry, now + timedelta(minutes=10))
+            if any(slot_id in _booking_slot_ids(existing, include_confirmed=True) for slot_id in selected_ids):
+                raise HTTPException(409, "An active booking already exists for one or more selected slots")
     booking_code = f"BK-{token_hex(8).upper()}"
+    key = request_key
+    hold = court_gateway.create_session(principal.user_id, selected_ids, key)
+    # The create idempotency response may be a saved snapshot. Read current state
+    # before persisting so a previously released/expired session cannot be revived.
+    try:
+        hold = court_gateway.get_session(hold["hold_session_id"], principal.user_id)
+    except HTTPException as exc:
+        compensated, reason = _release_new_session(hold, principal.user_id, booking_code)
+        if not compensated:
+            raise HTTPException(
+                503,
+                f"Court HOLD session requires reconciliation (session_id={hold['hold_session_id']}, reason={reason})",
+            ) from exc
+        raise exc
+    if hold["expires_at"] <= utcnow() or hold["held_slot_ids"] != sorted(selected_ids):
+        compensated, reason = _release_new_session(hold, principal.user_id, booking_code)
+        if not compensated:
+            raise HTTPException(
+                503,
+                f"Court HOLD session requires reconciliation (session_id={hold['hold_session_id']}, reason={reason})",
+            )
+        raise HTTPException(502, "Court returned an expired or incomplete HOLD session")
     try:
         booking = Booking(
             booking_code=booking_code, customer_id=principal.user_id,
             customer_email=principal.email,
-            venue_id=int(hold["venue_id"]), court_id=int(hold["court_id"]), slot_id=int(hold["slot_id"]),
-            court_name=str(hold["court_name"])[:150] if hold.get("court_name") else None,
-            # The existing TV3 schema still requires this unique legacy column.
-            # It is a local compatibility value, never a Court-issued hold ID.
-            hold_id=booking_code, start_time=datetime.fromisoformat(str(hold["start_time"])),
-            end_time=datetime.fromisoformat(str(hold["end_time"])), total_amount=hold["total_amount"],
-            status="PENDING_PAYMENT", hold_expires_at=expiry,
+            venue_id=int(hold["slots"][0]["venue_id"]), court_id=int(hold["slots"][0]["court_id"]),
+            slot_id=int(hold["slots"][0]["slot_id"]), hold_id=booking_code,
+            hold_session_id=hold["hold_session_id"], hold_session_status=hold["status"],
+            create_idempotency_key=request_key if idempotency_key else None,
+            start_time=min(item["start_time"] for item in hold["slots"]),
+            end_time=max(item["end_time"] for item in hold["slots"]), total_amount=hold["total_amount"],
+            status="PENDING_PAYMENT", hold_expires_at=hold["expires_at"],
         )
         db.add(booking)
+        db.flush()
+        _sync_session_snapshot(db, booking, hold)
         db.commit()
         db.refresh(booking)
         return booking
-    except (IntegrityError, ValueError, TypeError, KeyError) as exc:
+    except Exception as exc:
         db.rollback()
-        try:
-            court_gateway.release(int(hold["slot_id"]))
-        except HTTPException:
-            pass
+        persisted = db.scalar(select(Booking).where(Booking.hold_session_id == hold["hold_session_id"]))
+        if persisted:
+            if persisted.customer_id == principal.user_id and _booking_all_slot_ids(persisted) == sorted(selected_ids):
+                return persisted
+            raise HTTPException(409, "Court HOLD session is already associated with another booking") from exc
+        if idempotency_key:
+            replay = db.scalar(select(Booking).where(Booking.create_idempotency_key == request_key))
+            if replay:
+                if _booking_all_slot_ids(replay) == sorted(selected_ids):
+                    return replay
+                raise HTTPException(409, "Idempotency-Key was already used for another slot selection") from exc
+        compensated, reason = _release_new_session(hold, principal.user_id, booking_code)
+        if not compensated:
+            raise HTTPException(
+                503,
+                f"Booking persistence failed; Court HOLD session requires reconciliation "
+                f"(session_id={hold['hold_session_id']}, reason={reason})",
+            ) from exc
         if isinstance(exc, IntegrityError):
             raise HTTPException(409, "Booking conflicts with an existing record") from exc
-        raise HTTPException(502, "Court hold response is invalid") from exc
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, (ValueError, TypeError, KeyError)):
+            raise HTTPException(502, "Court HOLD session response is invalid") from exc
+        if isinstance(exc, SQLAlchemyError):
+            raise HTTPException(500, "Booking could not be saved") from exc
+        raise HTTPException(500, "Booking could not be saved") from exc
+
+
+def _customer_booking(db: Session, booking_id: int, principal: Principal) -> Booking:
+    booking = db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update())
+    if booking is None:
+        raise HTTPException(404, "Booking not found")
+    if principal.role != "CUSTOMER" or booking.customer_id != principal.user_id:
+        raise HTTPException(403, "Not allowed to modify this booking")
+    return booking
+
+
+@router.post("/api/v1/bookings/{booking_id}/slots", response_model=BookingRead, tags=["bookings"])
+def add_booking_slots(
+    booking_id: int,
+    payload: BookingCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    booking = _customer_booking(db, booking_id, principal)
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id or booking.hold_session_status != "ACTIVE":
+        raise HTTPException(409, "Slots can only be added to an active selection before checkout")
+    if booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "HOLD session has expired")
+    add_ids = payload.selected_slot_ids
+    current_ids = _booking_slot_ids(booking)
+    overlap = set(current_ids).intersection(add_ids)
+    if overlap and not set(add_ids).issubset(current_ids):
+        raise HTTPException(409, "One or more slots are already selected")
+    new_ids = sorted(set(add_ids) - set(current_ids))
+    court_key = _idempotency_key(idempotency_key, booking.booking_code)
+    if not new_ids:
+        # Let Court validate the operation key as well as replay a matching
+        # prior add. Returning locally here would silently accept key reuse
+        # with a different payload.
+        court_gateway.add_session_slots(booking.hold_session_id, principal.user_id, add_ids, court_key)
+        current = _require_current_session(booking.hold_session_id, principal.user_id)
+        if current["status"] != "ACTIVE" or set(current["held_slot_ids"]) != set(current_ids):
+            raise HTTPException(409, "Court selection changed while replaying the add request")
+        if current["expires_at"] != booking.hold_expires_at:
+            raise HTTPException(502, "Court changed the HOLD session expiry")
+        return booking
+    snapshot = court_gateway.add_session_slots(booking.hold_session_id, principal.user_id, add_ids, court_key)
+    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
+    expected_ids = set(current_ids).union(new_ids)
+    if snapshot["status"] != "ACTIVE" or set(snapshot["held_slot_ids"]) != expected_ids:
+        raise HTTPException(409, "Court selection changed; retry with a new Idempotency-Key if needed")
+    if snapshot["expires_at"] != booking.hold_expires_at:
+        raise HTTPException(502, "Court changed the HOLD session expiry")
+    try:
+        _sync_session_snapshot(db, booking, snapshot)
+        db.commit()
+        db.refresh(booking)
+        return booking
+    except Exception as exc:
+        db.rollback()
+        persisted = db.get(Booking, booking_id)
+        if persisted and set(_booking_slot_ids(persisted)) == expected_ids:
+            return persisted
+        # Compensate only this request's newly added slots. Verify the live
+        # session afterwards; a successful HTTP response alone is not proof.
+        unreleased = []
+        for slot_id in new_ids:
+            try:
+                court_gateway.release_session_slot(
+                    booking.hold_session_id, slot_id, principal.user_id,
+                    _idempotency_key(idempotency_key, f"{booking.booking_code}:compensate-add:{slot_id}"),
+                )
+            except Exception:
+                unreleased.append(slot_id)
+        try:
+            current = _require_current_session(booking.hold_session_id, principal.user_id)
+            if current["status"] != "ACTIVE" or set(current["held_slot_ids"]) != set(current_ids):
+                unreleased = sorted(set(unreleased) | set(new_ids))
+        except Exception:
+            unreleased = sorted(set(unreleased) | set(new_ids))
+        if unreleased:
+            logger.warning(
+                "Court add-slot compensation needs reconciliation (booking_code=%s, session_id=%s, slot_ids=%s)",
+                booking.booking_code, booking.hold_session_id, unreleased,
+            )
+            raise HTTPException(
+                503,
+                f"Booking update failed; Court slots require reconciliation "
+                f"(session_id={booking.hold_session_id}, slot_ids={unreleased})",
+            ) from exc
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(500, "Booking selection could not be saved") from exc
+
+
+@router.post("/api/v1/bookings/{booking_id}/slots/{slot_id}/release", response_model=BookingRead, tags=["bookings"])
+def release_booking_slot(
+    booking_id: int,
+    slot_id: int,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    booking = _customer_booking(db, booking_id, principal)
+    selected_slot = next((item for item in booking.slots if item.slot_id == slot_id), None)
+    if selected_slot is None:
+        raise HTTPException(404, "Selected slot not found")
+    if selected_slot.status == "RELEASED":
+        return booking
+    if booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "HOLD session has expired")
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id or booking.hold_session_status != "ACTIVE":
+        raise HTTPException(409, "Slots can only be released from an active selection before checkout")
+    if slot_id not in _booking_slot_ids(booking):
+        raise HTTPException(409, "Selected slot is not releasable in the current booking state")
+    snapshot = court_gateway.release_session_slot(
+        booking.hold_session_id, slot_id, principal.user_id,
+        _idempotency_key(idempotency_key, booking.booking_code),
+    )
+    previous_ids = set(_booking_slot_ids(booking))
+    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
+    if set(snapshot["held_slot_ids"]) != previous_ids - {slot_id}:
+        raise HTTPException(409, "Court selection changed while releasing the slot")
+    _sync_session_snapshot(db, booking, snapshot)
+    if not snapshot["held_slot_ids"]:
+        booking.status = "CANCELLED"
+        booking.cancelled_at = utcnow()
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+@router.post("/api/v1/bookings/{booking_id}/release", response_model=BookingRead, tags=["bookings"])
+def release_booking_selection(
+    booking_id: int,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    booking = _customer_booking(db, booking_id, principal)
+    if booking.hold_session_id and booking.hold_session_status == "RELEASED" and booking.status == "CANCELLED":
+        return booking
+    if booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "HOLD session has expired")
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id or booking.hold_session_status != "ACTIVE":
+        raise HTTPException(409, "Only an active selection before checkout can be released")
+    snapshot = court_gateway.release_session(
+        booking.hold_session_id, principal.user_id,
+        _idempotency_key(idempotency_key, booking.booking_code),
+    )
+    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
+    if snapshot["status"] != "RELEASED" or snapshot["held_slot_ids"]:
+        raise HTTPException(503, "Court has not released the complete HOLD session")
+    _sync_session_snapshot(db, booking, snapshot)
+    booking.status = "CANCELLED"
+    booking.cancelled_at = utcnow()
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+@router.post("/api/v1/bookings/{booking_id}/claim-checkout", response_model=BookingRead, tags=["bookings"])
+def claim_booking_checkout(
+    booking_id: int,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    booking = _customer_booking(db, booking_id, principal)
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id:
+        raise HTTPException(409, "Booking is not eligible for checkout")
+    slot_ids = _booking_slot_ids(booking)
+    if not slot_ids or booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "HOLD session has expired")
+    snapshot = court_gateway.claim_session(
+        booking.hold_session_id, principal.user_id, slot_ids,
+        _idempotency_key(idempotency_key, booking.booking_code),
+    )
+    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
+    if snapshot["status"] != "CHECKOUT" or snapshot["held_slot_ids"] != slot_ids:
+        raise HTTPException(409, "Court did not claim checkout for the current slot selection")
+    if snapshot["expires_at"] != booking.hold_expires_at:
+        raise HTTPException(502, "Court changed the HOLD session expiry")
+    _sync_session_snapshot(db, booking, snapshot)
+    db.commit()
+    db.refresh(booking)
+    return booking
 
 
 @router.get("/api/v1/bookings/me", response_model=list[BookingRead], tags=["bookings"])
@@ -178,14 +510,80 @@ def cancel_booking(booking_id: int, principal: Principal = Depends(current_princ
     now = utcnow()
     if booking.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to cancel this booking")
+    if (
+        booking.status == "CANCELLED"
+        and booking.hold_session_id
+        and booking.hold_session_status == "RELEASED"
+        and booking.paid_at is not None
+        and booking.cancelled_at is not None
+    ):
+        return {"booking": booking, "refund_issued": False}
     if booking.status != "CONFIRMED" or not booking.paid_at or booking.checked_in_at is not None:
         raise HTTPException(409, "Booking is not eligible for cancellation")
-    if now > booking.paid_at + timedelta(minutes=30) or now >= booking.start_time:
-        raise HTTPException(409, "Cancellation window has ended")
+    cancellation_window_ended = now > booking.paid_at + timedelta(minutes=30) or now >= booking.start_time
+    if cancellation_window_ended:
+        # A previous request may have cancelled Court successfully but failed
+        # before Booking committed. Reconcile only when Court proves the session
+        # is already fully released; never initiate a new late cancellation.
+        if not booking.hold_session_id:
+            raise HTTPException(409, "Cancellation window has ended")
+        try:
+            current = court_gateway.get_session(booking.hold_session_id, booking.customer_id)
+        except HTTPException as exc:
+            raise HTTPException(503, "Could not verify a previous Court cancellation") from exc
+        if (
+            current["status"] != "RELEASED"
+            or current["held_slot_ids"]
+            or current["active_slot_ids"]
+            or any(item["status"] != "RELEASED" for item in current["slots"])
+        ):
+            raise HTTPException(409, "Cancellation window has ended")
+    if booking.hold_session_id:
+        # The deterministic key lets a retry replay Court's completed cancellation
+        # if the Booking database commit failed after Court released the slots.
+        idempotency_key = f"booking:{booking.booking_code}:cancel-confirmed"
+        try:
+            snapshot = court_gateway.cancel_confirmed_session(
+                booking.hold_session_id, booking.customer_id, idempotency_key,
+            )
+        except HTTPException as exc:
+            if exc.status_code in {404, 409}:
+                raise
+            raise HTTPException(503, "Court Service could not cancel the confirmed reservation") from exc
+
+        expected_slot_ids = _booking_all_slot_ids(booking)
+        returned_slots = {int(item["slot_id"]): item for item in snapshot["slots"]}
+        if (
+            snapshot["status"] != "RELEASED"
+            or set(returned_slots) != set(expected_slot_ids)
+            or any(item["status"] != "RELEASED" for item in returned_slots.values())
+        ):
+            raise HTTPException(503, "Court cancellation response does not match the Booking slots")
+
+        booking.hold_session_status = "RELEASED"
+        for slot in booking.slots:
+            slot.status = returned_slots[slot.slot_id]["status"]
+        booking.status = "CANCELLED"
+        booking.cancelled_at = now
+        try:
+            db.commit()
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.exception(
+                "Court cancelled confirmed session but Booking persistence failed "
+                "(booking_code=%s, session_id=%s)",
+                booking.booking_code, booking.hold_session_id,
+            )
+            raise HTTPException(
+                503,
+                "Court cancelled the reservation but Booking could not save the result; retry cancellation to reconcile",
+            ) from exc
+        db.refresh(booking)
+        return {"booking": booking, "refund_issued": False}
     # Keep the booking confirmed if Court cannot release the reservation, so the
     # customer can retry cancellation after the Court integration recovers.
     try:
-        court_gateway.release(booking.slot_id)
+        court_gateway.release(booking.slot_id, f"booking:{booking.booking_code}:legacy-cancel-release")
     except HTTPException as exc:
         raise HTTPException(503, "Court Service could not release the reservation") from exc
     booking.status = "CANCELLED"
@@ -386,6 +784,22 @@ def payment_context(booking_id: int, db: Session = Depends(get_db)):
     if not booking:
         raise HTTPException(404, "Booking not found")
     _expire_if_needed(booking, db)
+    if booking.hold_session_id and booking.status == "PENDING_PAYMENT":
+        slot_ids = _booking_slot_ids(booking)
+        if not slot_ids or booking.hold_expires_at <= utcnow():
+            _expire_if_needed(booking, db)
+            raise HTTPException(409, "Booking HOLD session has expired")
+        snapshot = court_gateway.claim_session(
+            booking.hold_session_id, booking.customer_id, slot_ids,
+            f"booking:{booking.booking_code}:checkout-claim",
+        )
+        snapshot = _require_current_session(booking.hold_session_id, booking.customer_id)
+        if snapshot["status"] != "CHECKOUT" or snapshot["held_slot_ids"] != slot_ids:
+            raise HTTPException(409, "Court did not claim checkout for the current slot selection")
+        if snapshot["expires_at"] != booking.hold_expires_at:
+            raise HTTPException(502, "Court changed the HOLD session expiry")
+        _sync_session_snapshot(db, booking, snapshot)
+        db.commit()
     return PaymentContext(booking_id=booking.id, customer_id=booking.customer_id, total_amount=booking.total_amount, status=booking.status, hold_expires_at=booking.hold_expires_at)
 
 
@@ -401,7 +815,8 @@ def payment_result(booking_id: int, result: PaymentResult, db: Session = Depends
             email_status = _send_confirmation_email_once(booking.id, db)
             return {"status": booking.status, "email_status": email_status}
         if booking.status == "CONFIRMATION_PENDING" and booking.paid_at:
-            pass
+            if booking.hold_expires_at <= utcnow():
+                raise HTTPException(409, "Expired HOLD session cannot be confirmed after payment")
         elif booking.status != "PENDING_PAYMENT" or booking.hold_expires_at <= utcnow():
             if booking.status == "PENDING_PAYMENT":
                 _expire_if_needed(booking, db)
@@ -412,7 +827,18 @@ def payment_result(booking_id: int, result: PaymentResult, db: Session = Depends
             db.commit()
             db.refresh(booking)
         try:
-            court_gateway.confirm(booking.slot_id)
+            if booking.hold_session_id:
+                slot_ids = _booking_slot_ids(booking, include_confirmed=True)
+                snapshot = court_gateway.confirm_session(
+                    booking.hold_session_id, booking.customer_id, slot_ids,
+                    f"booking:{booking.booking_code}:confirm",
+                )
+                snapshot = _require_current_session(booking.hold_session_id, booking.customer_id)
+                _sync_session_snapshot(db, booking, snapshot)
+                if snapshot["status"] != "CONFIRMED" or snapshot["active_slot_ids"] != slot_ids:
+                    raise HTTPException(409, "Court did not confirm the full HOLD session")
+            else:
+                court_gateway.confirm(booking.slot_id, f"booking:{booking.booking_code}:legacy-confirm")
         except HTTPException:
             return {"status": "CONFIRMATION_PENDING", "court_confirmation": "RETRY_REQUIRED"}
         booking.status = "CONFIRMED"

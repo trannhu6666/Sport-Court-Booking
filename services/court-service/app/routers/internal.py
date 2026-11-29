@@ -1,23 +1,30 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import and_, or_, update
+from zoneinfo import ZoneInfo
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
-from app.models import Court, TimeSlot, Venue
+from app.models import Court, HoldSessionSlot, TimeSlot, Venue
 from app.schemas import (
+    HoldSessionAddSlots,
+    HoldSessionConfirm,
+    HoldSessionCreate,
+    HoldSessionOwner,
+    HoldSessionRead,
     SlotHoldRequest,
     SlotInternalResponse,
     VenueOwnershipResponse,
 )
 from app.security import verify_internal_token
+from app.hold_sessions import add_slots, cancel_confirmed_session, claim_session, confirm_session, create_session, get_session, release_session, release_slot
 
 router = APIRouter(
     prefix="/internal/api/v1",
     tags=["Internal Service Integration"],
     dependencies=[Depends(verify_internal_token)],
 )
-VN_TZ = timezone(timedelta(hours=7))
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 def now_vn() -> datetime:
     return datetime.now(VN_TZ).replace(tzinfo=None)
@@ -70,6 +77,9 @@ def internal_hold_slot(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Time slot not found",
         )
+
+    if db.scalar(select(HoldSessionSlot).where(HoldSessionSlot.active_slot_id == slot_id)):
+        raise HTTPException(409, "Session-owned slots must use the HOLD session API")
 
     if slot.court.status != "ACTIVE" or slot.court.venue.status != "ACTIVE":
         raise HTTPException(
@@ -142,6 +152,9 @@ def internal_confirm_slot(slot_id: int, db: Session = Depends(get_db)):
             detail="Time slot not found",
         )
 
+    if db.scalar(select(HoldSessionSlot).where(HoldSessionSlot.active_slot_id == slot_id)):
+        raise HTTPException(409, "Session-owned slots must be confirmed through the HOLD session API")
+
     if slot.status == "CONFIRMED":
         return build_internal_slot_response(slot)
 
@@ -206,6 +219,9 @@ def internal_release_slot(slot_id: int, db: Session = Depends(get_db)):
             detail="Time slot not found",
         )
 
+    if db.scalar(select(HoldSessionSlot).where(HoldSessionSlot.active_slot_id == slot_id)):
+        raise HTTPException(409, "Session-owned slots must be released through the HOLD session API")
+
     if slot.status == "AVAILABLE":
         return build_internal_slot_response(slot)
 
@@ -245,6 +261,85 @@ def internal_release_slot(slot_id: int, db: Session = Depends(get_db)):
         )
 
     return build_internal_slot_response(latest_slot)
+
+
+@router.post("/hold-sessions", response_model=HoldSessionRead, status_code=status.HTTP_201_CREATED)
+def internal_create_hold_session(
+    payload: HoldSessionCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return create_session(db, payload.customer_id, payload.slot_ids, idempotency_key)
+
+
+@router.post("/hold-sessions/{session_id}/slots", response_model=HoldSessionRead)
+def internal_add_hold_session_slots(
+    session_id: str,
+    payload: HoldSessionAddSlots,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return add_slots(db, session_id, payload.customer_id, payload.slot_ids, idempotency_key)
+
+
+@router.get("/hold-sessions/{session_id}", response_model=HoldSessionRead)
+def internal_get_hold_session(
+    session_id: str,
+    customer_id: int = Query(..., gt=0),
+    db: Session = Depends(get_db),
+):
+    return get_session(db, session_id, customer_id)
+
+
+@router.post("/hold-sessions/{session_id}/slots/{slot_id}/release", response_model=HoldSessionRead)
+def internal_release_hold_session_slot(
+    session_id: str,
+    slot_id: int,
+    payload: HoldSessionOwner,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return release_slot(db, session_id, slot_id, payload.customer_id, idempotency_key)
+
+
+@router.post("/hold-sessions/{session_id}/release", response_model=HoldSessionRead)
+def internal_release_hold_session(
+    session_id: str,
+    payload: HoldSessionOwner,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return release_session(db, session_id, payload.customer_id, idempotency_key)
+
+
+@router.post("/hold-sessions/{session_id}/cancel-confirmed", response_model=HoldSessionRead)
+def internal_cancel_confirmed_hold_session(
+    session_id: str,
+    payload: HoldSessionOwner,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return cancel_confirmed_session(db, session_id, payload.customer_id, idempotency_key)
+
+
+@router.post("/hold-sessions/{session_id}/claim", response_model=HoldSessionRead)
+def internal_claim_hold_session(
+    session_id: str,
+    payload: HoldSessionConfirm,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return claim_session(db, session_id, payload.customer_id, payload.expected_slot_ids, idempotency_key)
+
+
+@router.post("/hold-sessions/{session_id}/confirm", response_model=HoldSessionRead)
+def internal_confirm_hold_session(
+    session_id: str,
+    payload: HoldSessionConfirm,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return confirm_session(db, session_id, payload.customer_id, payload.expected_slot_ids, idempotency_key)
 
 
 @router.get("/venues/{venue_id}/ownership", response_model=VenueOwnershipResponse)

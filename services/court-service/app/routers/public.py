@@ -1,15 +1,17 @@
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timezone
 from typing import List, Optional
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
-from app.models import Court, SportCategory, TimeSlot, Venue
+from app.models import Court, HoldSessionSlot, SportCategory, TimeSlot, Venue
 from app.schemas import CourtOut, SlotOut, SportOut, VenueOut
+from app.hold_sessions import expire_due_sessions
 
 router = APIRouter(prefix="/api/v1", tags=["Public Courts & Schedules"])
 
-VN_TZ = timezone(timedelta(hours=7))
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 def now_vn() -> datetime:
     return datetime.now(VN_TZ).replace(tzinfo=None)
@@ -125,7 +127,7 @@ def get_court_slots(
     target_date: date = Query(..., alias="date"),
     db: Session = Depends(get_db),
 ):
-    if target_date < date.today():
+    if target_date < datetime.now(VN_TZ).date():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot query time slots for a past date",
@@ -149,6 +151,8 @@ def get_court_slots(
             detail="Court is currently under maintenance",
         )
 
+    # Process expired session-owned holds as a unit before exposing availability.
+    expire_due_sessions(db)
     now = now_vn()
     slots = (
         db.query(TimeSlot)
@@ -157,21 +161,58 @@ def get_court_slots(
         .all()
     )
 
+    owned_slot_ids = set(
+        db.scalars(
+            select(HoldSessionSlot.active_slot_id).where(
+                HoldSessionSlot.active_slot_id.in_([slot.id for slot in slots])
+            )
+        )
+    ) if slots else set()
     changed = False
-    for slot in slots:
+    # Match the session APIs' ascending slot-ID lock order even though the
+    # public response remains ordered by start time.
+    for slot in sorted(slots, key=lambda item: item.id):
         if (
             slot.status == "HOLD"
             and slot.hold_expires_at is not None
             and slot.hold_expires_at <= now
+            and slot.id not in owned_slot_ids
         ):
-            slot.status = "AVAILABLE"
-            slot.hold_expires_at = None
-            slot.version += 1
-            changed = True
+            result = db.execute(
+                update(TimeSlot)
+                .where(
+                    TimeSlot.id == slot.id,
+                    TimeSlot.version == slot.version,
+                    TimeSlot.status == "HOLD",
+                    TimeSlot.hold_expires_at <= now,
+                )
+                .values(
+                    status="AVAILABLE",
+                    hold_expires_at=None,
+                    version=slot.version + 1,
+                )
+            )
+            changed = changed or result.rowcount > 0
 
     if changed:
         db.commit()
-        for slot in slots:
-            db.refresh(slot)
+        slots = (
+            db.query(TimeSlot)
+            .filter(TimeSlot.court_id == court_id, TimeSlot.slot_date == target_date)
+            .order_by(TimeSlot.start_time.asc())
+            .all()
+        )
 
-    return slots
+    return [
+        SlotOut(
+            id=slot.id,
+            court_id=slot.court_id,
+            slot_date=slot.slot_date,
+            start_time=slot.start_time,
+            end_time=slot.end_time,
+            status=slot.status,
+            hold_expires_at=(slot.hold_expires_at.replace(tzinfo=VN_TZ) if slot.hold_expires_at else None),
+            version=slot.version,
+        )
+        for slot in slots
+    ]

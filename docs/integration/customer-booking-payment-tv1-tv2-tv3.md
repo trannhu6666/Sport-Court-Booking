@@ -1,7 +1,7 @@
 # Customer Booking and Payment Workflow — TV1, TV2 and TV3
 
 **Status:** Backend/API paths source-reviewed; Customer UI handoff and live services are not E2E-tested.
-**Last reviewed:** 2026-11-28
+**Last reviewed:** 2026-11-29
 
 This guide follows the current TV2 Court routes and current TV3 Booking/Payment source. The TV2-to-TV3 screen contract is detailed in [customer-court-selection-tv2-tv3.md](customer-court-selection-tv2-tv3.md); that document is preserved and linked rather than copied here.
 
@@ -39,23 +39,32 @@ Only offer a slot returned with status AVAILABLE. Availability can change after 
 
 TV2’s Court Time page must load frontend/assets/js/tv3-navigation.js before its own script and call window.TV3Navigation.startBookingForSlot(slot.id). The bridge validates a positive numeric slot ID, stores it in sessionStorage under tv3.selectedSlotId, and navigates to customer/booking-payment.html. It returns false if the ID or storage operation is invalid. Query-string slot_id is also accepted by TV3 Checkout.
 
-TV3 Customer Checkout calls:
+TV3 Customer Checkout calls Booking with a Customer JWT. Booking creation accepts exactly one of `slot_id` (legacy single-slot request) or `slot_ids` (multi-slot request); the server derives customer identity from the JWT and obtains authoritative time and price data from Court.
 
 | Method and path | Request | Success response | Authorization/errors |
 |---|---|---|---|
-| POST /api/v1/bookings | {"slot_id":123} | 201 BookingRead: id, booking_code, customer_id, venue_id, court_id, slot_id, start_time, end_time, total_amount, status, hold_expires_at, paid_at, confirmed_at, cancelled_at | CUSTOMER JWT; 401 missing/invalid, 403 non-Customer, 404 Court slot missing, 409 slot unavailable/active duplicate, 502 invalid Court response/expired hold, 503 Court unavailable |
+| POST /api/v1/bookings | `{"slot_id":123}` or `{"slot_ids":[123,124]}`; optional `Idempotency-Key` | 201 `BookingRead`, including `slots` for the complete selection | CUSTOMER JWT; 401/403; Court slot/session missing or conflict; 502 invalid Court response; 503 Court unavailable |
+| POST /api/v1/bookings/{booking_id}/slots | Same exclusive `slot_id` or `slot_ids` body; `Idempotency-Key` required | 200 `BookingRead` | Adds slots to the active same-court, same-local-date session; overlapping selections are rejected; checkout/expiry prevents modification |
+| POST /api/v1/bookings/{booking_id}/slots/{slot_id}/release | No body; `Idempotency-Key` required | 200 `BookingRead` | Releases only the selected slot while selection remains ACTIVE |
+| POST /api/v1/bookings/{booking_id}/release | No body; `Idempotency-Key` required | 200 `BookingRead` | Releases the remaining active selection before checkout |
+| POST /api/v1/bookings/{booking_id}/claim-checkout | No body; `Idempotency-Key` required | 200 `BookingRead` | Claims the exact selected slot set; selection becomes immutable and expiry is not extended |
 
-The Booking service calls TV2:
+Booking calls TV2 through these internal session APIs. All mutations require `X-Internal-Token` and `Idempotency-Key`; the GET requires `customer_id` as a query parameter and does not require an idempotency key. Court routes are not exposed through the public Gateway.
 
 | Method and path | Request/authentication | Successful Court response fields | Error mapping |
 |---|---|---|---|
-| POST /internal/api/v1/slots/{slot_id}/hold | Body {"hold_minutes":10}; X-Internal-Token | slot_id, court_id, court_name, venue_id, venue_name, owner_id, slot_date, start_time, end_time, price_per_hour, total_amount, status, hold_expires_at, version | 404 missing slot; 409 unavailable/inactive/conflict; timeout/upstream or internal-auth failure is unavailable and Booking fails closed |
-| POST /internal/api/v1/slots/{slot_id}/confirm | No body; X-Internal-Token | Same SlotInternalResponse schema with status CONFIRMED | 404 missing; 409 hold expired or state conflict; failure leaves Booking confirmation pending |
-| POST /internal/api/v1/slots/{slot_id}/release | No body; X-Internal-Token | Same response schema; status AVAILABLE for released slot | 404 missing; unexpected/upstream failure is surfaced; cancellation does not commit if Court release fails |
+| POST /internal/api/v1/hold-sessions | `{"customer_id":7,"slot_ids":[123,124]}`; shared internal token and idempotency key | `HoldSessionRead`: `hold_session_id`, `customer_id`, `status`, `created_at`, `expires_at`, `version`, `slots` | 404 missing slot; 409 unavailable, inactive, mixed court/date or conflict; upstream/internal-auth failure fails closed |
+| POST /internal/api/v1/hold-sessions/{session_id}/slots | `{"customer_id":7,"slot_ids":[125]}`; same headers | Same `HoldSessionRead` schema | Adds to the existing session without extending expiry; only ACTIVE session accepts additions |
+| GET /internal/api/v1/hold-sessions/{session_id}?customer_id=7 | Query `customer_id`; `X-Internal-Token` | Same `HoldSessionRead` schema | Reads session and may report/perform expiry transition |
+| POST /internal/api/v1/hold-sessions/{session_id}/slots/{slot_id}/release | `{"customer_id":7}`; same mutation headers | Same `HoldSessionRead` schema | Releases one member slot; individual release is forbidden after checkout |
+| POST /internal/api/v1/hold-sessions/{session_id}/release | `{"customer_id":7}`; same mutation headers | Same `HoldSessionRead` schema | Releases remaining held slots; Court supports release during CHECKOUT as well as ACTIVE |
+| POST /internal/api/v1/hold-sessions/{session_id}/cancel-confirmed | `{"customer_id":7}`; same mutation headers | Same schema, status `RELEASED` and all membership states `RELEASED` | Requires CONFIRMED session and consistent membership data; historical RELEASED memberships are preserved while only confirmed slots owned by this session are released |
+| POST /internal/api/v1/hold-sessions/{session_id}/claim | `{"customer_id":7,"expected_slot_ids":[123,124]}`; same mutation headers | Same schema, status `CHECKOUT` on success | Requires exact non-empty held set; does not extend expiry |
+| POST /internal/api/v1/hold-sessions/{session_id}/confirm | `{"customer_id":7,"expected_slot_ids":[123,124]}`; same mutation headers | Same schema, status `CONFIRMED` on success | Requires CHECKOUT, exact set and unexpired session; state conflict/expired session returns 409 |
 
-TV3 adapter validates the response object and expected slot ID/status. The BookingRead response does not include court_name or venue_name even though Booking currently stores court_name internally; frontend presentation must not assume those fields are returned. The local Booking model retains a legacy hold_id field populated with the Booking code; it is not a Court-issued hold identifier and is not used for Court operations.
+Each Court session slot snapshot contains `slot_id`, `court_id`, `venue_id`, `slot_date`, `start_time`, `end_time`, `price_per_hour`, `total_amount`, and `status`. The session response does not contain `court_name`, `venue_name`, `held_slot_ids`, or a session-level total. Booking validates and derives its held/active ID lists and total from the returned slot snapshots. `BookingRead` preserves top-level legacy `slot_id` and also returns `slots`, `hold_session_id`, and `hold_session_status`; clients must use `slots` to show a multi-slot booking. The local legacy `hold_id` is not a Court-issued ID.
 
-On successful creation, Booking is PENDING_PAYMENT and has a hold expiring no later than ten minutes after creation. Payment obtains amount/customer/eligibility from Booking’s internal payment-context endpoint, not from the browser.
+On creation, Booking is `PENDING_PAYMENT`; all selected slots must be on one court and one HCMC local date, but need not be consecutive. Court calculates per-slot prices and total. The first successful HOLD establishes the ten-minute expiry; later additions do not reset it. Booking creation's `Idempotency-Key` remains optional in source, so clients should send one to replay an ambiguous create retry safely.
 
 ## 4. Payment and confirmation
 
@@ -74,7 +83,7 @@ Payment-to-Booking internal calls:
 | GET /internal/bookings/{booking_id}/payment-context | X-Internal-Token; returns booking_id, customer_id, total_amount, status, hold_expires_at |
 | POST /internal/bookings/{booking_id}/payment-result | X-Internal-Token; accepts payment_id, status SUCCESS or FAILED, and optional paid_at; returns Booking status and possibly email_status/court_confirmation |
 
-For successful payment, Booking first saves CONFIRMATION_PENDING, then asks Court to confirm by slot_id. It becomes CONFIRMED only after Court returns the expected confirmed slot. Failure returns CONFIRMATION_PENDING with retry required. Repeated callback after CONFIRMED or CHECKED_IN does not create another booking/payment. Payment remains SUCCESS if its Booking callback cannot be processed.
+The checkout claim is performed by Booking's `POST /api/v1/bookings/{booking_id}/claim-checkout`; Payment's internal payment-context lookup also claims the exact Booking slot set before returning an eligible payment context. Claim changes the Court session to `CHECKOUT`, freezes its slot set, and does not extend expiry. Payment reads amount/customer/eligibility from Booking, not from the browser. On verified payment success, Payment persists `SUCCESS` and its notification outbox before calling Booking. Booking first saves `CONFIRMATION_PENDING`, then asks Court to confirm the entire expected slot set. Booking becomes `CONFIRMED` only after Court reports the session `CONFIRMED` with all expected slots. Failure leaves `CONFIRMATION_PENDING` for retry; an expired session cannot be revived by a late callback. Repeated callbacks do not create another Payment or Booking. Email is attempted only after Court confirmation; email delivery status is tracked separately from Payment's callback notification.
 
 | Status | Meaning in this flow |
 |---|---|
@@ -83,7 +92,7 @@ For successful payment, Booking first saves CONFIRMATION_PENDING, then asks Cour
 | CONFIRMED | Court confirmation succeeded; eligible for QR issuance |
 | CHECKED_IN | Owner successfully consumed the QR within the check-in window |
 | COMPLETED | A checked-in booking observed after its end time is marked completed during a Booking read |
-| CANCELLED | Customer cancellation accepted after Court release |
+| CANCELLED | Active pre-checkout selection released, or eligible confirmed Booking cancellation completed. For multi-slot sessions Court releases confirmed slots atomically and preserves previously released memberships; legacy single-slot bookings retain the legacy slot-release path. |
 | EXPIRED | Pending payment hold expired; release is attempted when the Booking service observes expiry |
 
 Payment’s PaymentNotification status is distinct from Booking EmailLog delivery. SENT means Booking acknowledged processing the payment callback with status CONFIRMED or CHECKED_IN; email_status FAILED does not keep that callback notification pending. CONFIRMATION_PENDING, CANCELLED, EXPIRED, malformed responses and callback failures leave the Payment notification retryable as PENDING. This is a synchronous attempt plus an internal retry endpoint; no automatic retry worker is implemented. Booking email is attempted only after confirmation and does not roll back payment/booking when SMTP fails. A later repeated successful payment-result callback can retry a FAILED EmailLog, as covered by a mocked Booking test; because the Payment notification can already be SENT when email_status is FAILED, that email retry is not triggered by the normal Payment outbox retry path. No separate email retry endpoint/worker is implemented.
@@ -94,10 +103,23 @@ Payment’s PaymentNotification status is distinct from Booking EmailLog deliver
 |---|---|---|
 | GET /api/v1/bookings/me | Query offset (default 0), limit (default 50, max 100) → BookingRead array | CUSTOMER JWT; only own bookings; reads may apply expiry/completion transitions |
 | GET /api/v1/bookings/{booking_id} | BookingRead | Customer sees own booking; Admin may view any; Owner access requires backend venue ownership verification. Missing is 404; unauthorized owner/resource is 403; ownership upstream failure fails closed |
-| POST /api/v1/bookings/{booking_id}/cancel | No body → booking and refund_issued=false | Own CUSTOMER booking only; must be CONFIRMED, paid, not checked in, within 30 minutes of payment and before start. Court release occurs before CANCELLED is committed; no refund is issued |
+| POST /api/v1/bookings/{booking_id}/cancel | No body → booking and refund_issued=false | Own CUSTOMER booking only; requires CONFIRMED, paid, not checked in, within 30 minutes after payment and before start. Multi-slot: Court `cancel-confirmed` must confirm the complete session release before Booking becomes CANCELLED. Legacy single-slot: Booking calls Court's legacy slot release. No automatic refund. |
 | POST /api/v1/bookings/{booking_id}/qr | No body → booking_id, one-time qr_payload, issued_at | Own CUSTOMER booking only; status must be CONFIRMED. Stores SHA-256 hash, returns raw token once; unused token can be rotated; used token cannot be reissued |
 
 Booking check-in requires a valid issued QR, OWNER JWT, and Court-verified ownership for the submitted venue. The QR is single use. Current code permits check-in from 30 minutes before booking start until strictly before booking end. There is no QR-specific expiry timestamp in the inspected model; the time window applies to check-in.
+
+### Confirmed Booking cancellation
+
+1. The Customer calls `POST /api/v1/bookings/{booking_id}/cancel`. Booking derives customer identity from the JWT, checks that the Customer owns the Booking, and requires a paid `CONFIRMED` Booking that has not been checked in and is still within 30 minutes of payment and before the booking start.
+2. For a multi-slot Booking, Booking calls Court `POST /internal/api/v1/hold-sessions/{session_id}/cancel-confirmed` with `X-Internal-Token`, a stable `Idempotency-Key` derived from the Booking code, and `{"customer_id":<customer_id>}`.
+3. Court validates the CONFIRMED session and all memberships in one transaction. It accepts the historical `RELEASED` memberships created when the customer removed slots before checkout, leaves those memberships and their slots untouched, and releases only the remaining CONFIRMED slots owned by that session. The returned session and membership states are `RELEASED`.
+4. Booking verifies Court returned the complete session with every membership released, then persists its session and slot states and changes the Booking to `CANCELLED`.
+5. If Court commits cancellation but Booking persistence fails, Booking returns an error. A retry derives the same Court idempotency key and can replay Court's saved result to synchronize Booking. After the normal cancellation window, Booking permits only this reconciliation path when Court already reports the entire session released. There is no cross-service transaction or automatic recovery worker; retry is required.
+6. The result contains `refund_issued: false`. Booking does not call Payment for a refund. The legacy single-slot path continues to release its Court slot through the legacy endpoint before marking the Booking cancelled.
+
+Late Payment success callbacks cannot revive a cancelled Booking: Booking rejects success outside the eligible pending/confirmation states, and Court cannot confirm a released/cancelled session. A Payment already recorded as successful is not automatically refunded by cancellation.
+
+The internal token is shared by the services and proves possession of that configured token; it does not uniquely identify which service is calling. The current implementation adds no separate service identity mechanism. Booking, Court, and Payment retain separate database ownership; cancellation is coordinated through APIs and does not access another service's database.
 
 ## 6. Frontend and evidence status
 

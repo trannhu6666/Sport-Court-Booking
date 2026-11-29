@@ -186,6 +186,46 @@ class SlotInternalResponse(BaseModel):
     version: int
 
 
+class HoldSessionCreate(BaseModel):
+    customer_id: int = Field(gt=0)
+    slot_ids: List[int] = Field(min_length=1)
+
+
+class HoldSessionAddSlots(BaseModel):
+    customer_id: int = Field(gt=0)
+    slot_ids: List[int] = Field(min_length=1)
+
+
+class HoldSessionOwner(BaseModel):
+    customer_id: int = Field(gt=0)
+
+
+class HoldSessionConfirm(HoldSessionOwner):
+    expected_slot_ids: List[int] = Field(min_length=1)
+
+
+class HoldSessionSlotRead(BaseModel):
+    slot_id: int
+    court_id: int
+    venue_id: int
+    slot_date: date
+    start_time: time
+    end_time: time
+    price_per_hour: Decimal
+    total_amount: Decimal
+    status: str
+
+
+class HoldSessionRead(BaseModel):
+    hold_session_id: str
+    customer_id: int
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    version: int
+    slots: List[HoldSessionSlotRead]
+
+
 class VenueOwnershipResponse(BaseModel):
     venue_id: int
     owner_id: int
