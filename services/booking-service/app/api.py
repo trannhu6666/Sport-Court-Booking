@@ -1015,10 +1015,13 @@ def owner_revenue(venue_id: int = Query(gt=0), date_from: date | None = None, da
         Booking.paid_at.is_not(None),
         Booking.cancelled_at.is_(None),
     )
+    vn_timezone = ZoneInfo("Asia/Ho_Chi_Minh")
     if date_from:
-        query = query.where(Booking.paid_at >= datetime.combine(date_from, time.min))
+        start_utc = datetime.combine(date_from, time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
+        query = query.where(Booking.paid_at >= start_utc)
     if date_to:
-        query = query.where(Booking.paid_at <= datetime.combine(date_to, time.max))
+        end_utc = datetime.combine(date_to + timedelta(days=1), time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
+        query = query.where(Booking.paid_at < end_utc)
     count, total = db.execute(query).one()
     return OwnerRevenueRead(venue_id=venue_id,
                             date_from=datetime.combine(date_from, time.min) if date_from else None,

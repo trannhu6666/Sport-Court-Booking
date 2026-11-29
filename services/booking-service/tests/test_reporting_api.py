@@ -1,5 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from app.models import Booking, CheckinLog
 from app.security import Principal
@@ -27,7 +28,28 @@ def test_owner_revenue_filters_successful_non_cancelled_paid_bookings(client, co
     with factory() as db:
         db.add_all(rows)
         db.commit()
-    response = api.get("/api/v1/owner/revenue", params={"venue_id": 3, "date_from": now.date().isoformat(), "date_to": now.date().isoformat()})
+    hcmc_date = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+    response = api.get("/api/v1/owner/revenue", params={"venue_id": 3, "date_from": hcmc_date, "date_to": hcmc_date})
+    assert response.status_code == 200
+    assert response.json()["successful_booking_count"] == 1
+    assert response.json()["total_revenue"] == "25.00"
+
+
+def test_owner_revenue_date_filters_use_hcm_boundaries_for_utc_paid_at(client, context):
+    api, _, factory = client
+    context["principal"] = Principal(8, "OWNER")
+    rows = [
+        _booking("REV-BEFORE-HCM-DAY", "CONFIRMED", datetime(2026, 11, 29, 16, 59, 59)),
+        _booking("REV-INSIDE-HCM-DAY", "CONFIRMED", datetime(2026, 11, 29, 17, 0, 0)),
+        _booking("REV-AFTER-HCM-DAY", "CONFIRMED", datetime(2026, 11, 30, 17, 0, 0)),
+    ]
+    with factory() as db:
+        db.add_all(rows)
+        db.commit()
+
+    response = api.get("/api/v1/owner/revenue", params={
+        "venue_id": 3, "date_from": "2026-11-30", "date_to": "2026-11-30",
+    })
     assert response.status_code == 200
     assert response.json()["successful_booking_count"] == 1
     assert response.json()["total_revenue"] == "25.00"
