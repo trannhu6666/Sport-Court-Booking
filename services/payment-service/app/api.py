@@ -1,22 +1,23 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from secrets import token_hex
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Payment, PaymentAttempt, PaymentNotification
-from app.schemas import PaymentByBookingRead, PaymentCreate, PaymentRead, PaymentResult, PaymentSimulate, VnpayUrlResult
+from app.schemas import PaymentByBookingRead, PaymentCreate, PaymentRead, PaymentResult, PaymentSimulate, VnpayUrlResult, WalkInPaymentCreate, WalkInPaymentResult
 from app.security import Principal, current_principal, require_internal
 import httpx
 from app.config import get_settings
 from app.integrations import BookingGateway
 from app.vnpay import VNPAY_TZ, amount_to_vnp, build_payment_url, credentials_ready, verify_signature
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
+from zoneinfo import ZoneInfo
 
 router = APIRouter()
 booking_gateway = BookingGateway()
@@ -29,6 +30,13 @@ def health():
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _paid_at_bounds(date_from: date | None, date_to: date | None) -> tuple[datetime | None, datetime | None]:
+    vn = ZoneInfo("Asia/Ho_Chi_Minh")
+    start = datetime.combine(date_from, datetime.min.time(), vn).astimezone(timezone.utc).replace(tzinfo=None) if date_from else None
+    end = datetime.combine(date_to + timedelta(days=1), datetime.min.time(), vn).astimezone(timezone.utc).replace(tzinfo=None) if date_to else None
+    return start, end
 
 
 def _get_payment_or_404(db: Session, payment_id: int) -> Payment:
@@ -110,7 +118,9 @@ def create_payment(payload: PaymentCreate, idempotency_key: str = Header(alias="
             return {"payment": existing_booking}
         raise HTTPException(409, "A payment already exists for this booking")
     context = booking_gateway.payment_context(payload.booking_id)
-    if int(context.get("booking_id", -1)) != payload.booking_id or int(context.get("customer_id", -1)) != principal.user_id:
+    if (int(context.get("booking_id", -1)) != payload.booking_id
+            or context.get("customer_id") is None
+            or int(context.get("customer_id", -1)) != principal.user_id):
         raise HTTPException(403, "Booking does not belong to this customer")
     if context.get("status") != "PENDING_PAYMENT":
         raise HTTPException(409, "Booking is not eligible for payment")
@@ -145,7 +155,7 @@ def simulate_payment(payment_id: int, payload: PaymentSimulate, idempotency_key:
     payment = db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
     if payment is None:
         raise HTTPException(404, "Payment not found")
-    if payment.customer_id != principal.user_id:
+    if payment.customer_id is None or payment.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to access this payment")
     if payment.method != "MOCK":
         raise HTTPException(409, "Mock simulation is available only for MOCK payments")
@@ -208,7 +218,7 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
     payment = db.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
     if payment is None:
         raise HTTPException(404, "Payment not found")
-    if payment.customer_id != principal.user_id:
+    if payment.customer_id is None or payment.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to access this payment")
     if payment.method != "VNPAY":
         raise HTTPException(409, "VNPay URL is available only for VNPAY payments")
@@ -373,10 +383,79 @@ def get_payment_by_booking(booking_id: int, principal: Principal = Depends(curre
 
 
 @router.get("/api/v1/admin/payments", response_model=list[PaymentRead], tags=["payments"])
-def admin_payments(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
+def admin_payments(principal: Principal = Depends(current_principal), db: Session = Depends(get_db),
+                   offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+                   booking_id: int | None = Query(None, gt=0),
+                   date_from: date | None = None, date_to: date | None = None):
     if principal.role != "ADMIN":
         raise HTTPException(403, "Admins only")
-    return list(db.scalars(select(Payment).order_by(Payment.created_at.desc()).offset(offset).limit(limit)))
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "date_to must not be earlier than date_from")
+    # Keep offset pagination stable when records share the same creation time.
+    query = select(Payment)
+    if booking_id is not None:
+        query = query.where(Payment.booking_id == booking_id)
+    start, end = _paid_at_bounds(date_from, date_to)
+    if start:
+        query = query.where(Payment.paid_at >= start)
+    if end:
+        query = query.where(Payment.paid_at < end)
+    return list(db.scalars(query.order_by(Payment.created_at.desc(), Payment.id.desc()).offset(offset).limit(limit)))
+
+
+@router.get("/api/v1/payments/owner/list", response_model=list[PaymentRead], tags=["payments"])
+def owner_payment_list(principal: Principal = Depends(current_principal), db: Session = Depends(get_db),
+                       venue_id: int = Query(gt=0), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+                       date_from: date | None = None, date_to: date | None = None,
+                       status: str | None = Query(None, pattern="^(PENDING|SUCCESS|FAILED)$")):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "date_to must not be earlier than date_from")
+    booking_ids = booking_gateway.owner_booking_ids(principal.user_id, venue_id)
+    if not booking_ids:
+        return []
+    query = select(Payment).where(Payment.booking_id.in_(booking_ids))
+    if status:
+        query = query.where(Payment.status == status)
+    start, end = _paid_at_bounds(date_from, date_to)
+    if start:
+        query = query.where(Payment.paid_at >= start)
+    if end:
+        query = query.where(Payment.paid_at < end)
+    return list(db.scalars(query.order_by(Payment.created_at.desc(), Payment.id.desc()).offset(offset).limit(limit)))
+
+
+@router.get("/api/v1/payments/owner/revenue", tags=["payments"])
+def owner_payment_revenue(venue_id: int = Query(gt=0), date_from: date | None = None, date_to: date | None = None,
+                          principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "date_to must not be earlier than date_from")
+    booking_ids = booking_gateway.owner_booking_ids(principal.user_id, venue_id)
+    query = select(func.count(Payment.id), func.coalesce(func.sum(Payment.amount), 0)).where(
+        Payment.booking_id.in_(booking_ids), Payment.status == "SUCCESS", Payment.paid_at.is_not(None)
+    )
+    start, end = _paid_at_bounds(date_from, date_to)
+    if start:
+        query = query.where(Payment.paid_at >= start)
+    if end:
+        query = query.where(Payment.paid_at < end)
+    count, total = db.execute(query).one()
+    return {"venue_id": venue_id, "date_from": date_from, "date_to": date_to,
+            "successful_payment_count": count, "total_revenue": total, "currency": "VND"}
+
+
+@router.get("/api/v1/payments/owner/by-booking/{booking_id}", response_model=PaymentRead, tags=["payments"])
+def owner_payment_by_booking(booking_id: int, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    booking_gateway.owner_booking_access(booking_id, principal.user_id)
+    payment = db.scalar(select(Payment).where(Payment.booking_id == booking_id))
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
+    return payment
 
 
 @router.post("/internal/payments/{payment_id}/notify-booking", dependencies=[Depends(require_internal)], tags=["internal"])
@@ -391,3 +470,69 @@ def retry_booking_notification(payment_id: int, db: Session = Depends(get_db)):
         _notify_booking(payment, notification, db)
     db.refresh(notification)
     return {"payment_id": payment.id, "notification_status": notification.status, "attempts": notification.attempts}
+
+
+@router.post("/internal/payments/walk-in", response_model=WalkInPaymentResult, dependencies=[Depends(require_internal)], tags=["internal"])
+def create_walk_in_payment(
+    payload: WalkInPaymentCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    prior_key = db.scalar(select(Payment).where(Payment.idempotency_key == idempotency_key).with_for_update())
+    if prior_key:
+        if (prior_key.booking_id != payload.booking_id or prior_key.owner_id != payload.owner_id
+                or prior_key.method != payload.method or prior_key.customer_id is not None):
+            raise HTTPException(409, "Idempotency key was already used with a different request")
+        notice = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == prior_key.id).with_for_update())
+        if prior_key.status != "SUCCESS" or notice is None:
+            raise HTTPException(409, "Walk-in payment is not in a replayable state")
+        if notice.status != "SENT":
+            _notify_booking(prior_key, notice, db)
+        db.refresh(notice)
+        return {"payment": prior_key, "notification_status": notice.status}
+
+    existing_booking = db.scalar(select(Payment).where(Payment.booking_id == payload.booking_id).with_for_update())
+    if existing_booking:
+        if (existing_booking.customer_id is None and existing_booking.owner_id == payload.owner_id
+                and existing_booking.method == payload.method and existing_booking.status == "SUCCESS"):
+            notice = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == existing_booking.id).with_for_update())
+            if notice and notice.status != "SENT":
+                _notify_booking(existing_booking, notice, db)
+                db.refresh(notice)
+            return {"payment": existing_booking, "notification_status": notice.status if notice else "PENDING"}
+        raise HTTPException(409, "A payment already exists for this booking")
+
+    context = booking_gateway.walk_in_payment_context(payload.booking_id, payload.owner_id)
+    if context.get("status") != "PENDING_PAYMENT":
+        raise HTTPException(409, "Walk-in booking is not eligible for payment")
+    amount = context.get("total_amount")
+    if amount is None or amount < 0:
+        raise HTTPException(502, "Booking Service returned an invalid payment amount")
+    payment = Payment(
+        payment_code=f"PY-{token_hex(8).upper()}", booking_id=payload.booking_id,
+        customer_id=None, owner_id=payload.owner_id, amount=amount, method=payload.method,
+        status="SUCCESS", idempotency_key=idempotency_key, paid_at=utcnow(),
+    )
+    attempt = PaymentAttempt(
+        payment=payment, attempt_no=1, idempotency_key=f"{idempotency_key}:offline",
+        result="SUCCESS", attempted_at=utcnow(),
+    )
+    notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
+    db.add_all([payment, attempt, notification])
+    try:
+        db.commit()
+        db.refresh(payment)
+        db.refresh(notification)
+    except (IntegrityError, OperationalError) as exc:
+        db.rollback()
+        replay = db.scalar(select(Payment).where(Payment.idempotency_key == idempotency_key))
+        if (replay and replay.booking_id == payload.booking_id and replay.owner_id == payload.owner_id
+                and replay.method == payload.method and replay.status == "SUCCESS"):
+            notice = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == replay.id))
+            return {"payment": replay, "notification_status": notice.status if notice else "PENDING"}
+        if isinstance(exc, OperationalError):
+            raise HTTPException(503, "Payment database is temporarily unavailable") from exc
+        raise HTTPException(409, "Walk-in payment conflicts with an existing payment") from exc
+    _notify_booking(payment, notification, db)
+    db.refresh(notification)
+    return {"payment": payment, "notification_status": notification.status}

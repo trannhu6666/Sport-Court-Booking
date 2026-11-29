@@ -7,6 +7,12 @@ from sqlalchemy import select
 
 from app.models import Booking, BookingQRToken, CheckinLog, EmailLog
 from app.security import Principal
+from app.api import router as booking_router
+
+
+def test_owner_qr_issuance_route_is_registered_once():
+    matching = [route for route in booking_router.routes if getattr(route, "path", None) == "/api/v1/owner/bookings/{booking_id}/qr"]
+    assert len(matching) == 1
 
 
 def seed_booking(factory, *, status="CONFIRMED", venue_id=3, start_delta=20, end_delta=80, customer_email="user@example.test"):
@@ -43,6 +49,31 @@ def test_qr_only_issued_for_confirmed_and_only_hash_is_stored(client, context):
         assert qr.token_hash == hashlib.sha256(token.encode()).hexdigest()
         assert token not in qr.token_hash
         assert len(list(db.scalars(select(BookingQRToken).where(BookingQRToken.booking_id == booking_id)))) == 1
+
+
+def test_owner_can_issue_qr_only_for_confirmed_booking_in_owned_venue(client, context):
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    context["principal"] = Principal(8, "OWNER")
+    response = api.post(f"/api/v1/owner/bookings/{booking_id}/qr")
+    assert response.status_code == 200, response.text
+    token = response.json()["qr_payload"]
+    assert response.json()["booking_id"] == booking_id
+    with factory() as db:
+        qr = db.scalar(select(BookingQRToken).where(BookingQRToken.booking_id == booking_id))
+        assert qr.token_hash == hashlib.sha256(token.encode()).hexdigest()
+
+    other_id = seed_booking(factory, venue_id=4)
+    assert api.post(f"/api/v1/owner/bookings/{other_id}/qr").status_code == 403
+    pending_id = seed_booking(factory, status="PENDING_PAYMENT")
+    assert api.post(f"/api/v1/owner/bookings/{pending_id}/qr").status_code == 409
+
+
+def test_customer_cannot_use_owner_qr_issuance_route(client, context):
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    context["principal"] = Principal(7, "CUSTOMER")
+    assert api.post(f"/api/v1/owner/bookings/{booking_id}/qr").status_code == 403
 
 
 def test_reissuing_qr_rotates_single_active_hash(client):

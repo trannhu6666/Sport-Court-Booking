@@ -28,6 +28,14 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("BOOKING_COURT_SERVICE_URL", "COURT_SERVICE_URL"),
     )
+    payment_service_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("BOOKING_PAYMENT_SERVICE_URL", "PAYMENT_SERVICE_URL"),
+    )
+    auth_service_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("BOOKING_AUTH_SERVICE_URL", "AUTH_SERVICE_URL"),
+    )
     internal_service_token: str = Field(
         default="",
         validation_alias="INTERNAL_TOKEN",

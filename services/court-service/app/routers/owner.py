@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.database import get_db
-from app.models import Court, CourtMedia, CourtReview, SportCategory, TimeSlot, Venue
+from app.models import Court, CourtMedia, CourtReview, HoldSessionSlot, SportCategory, TimeSlot, Venue
 from app.routers.public import serialize_court
 from app.schemas import (
     CourtCreate,
@@ -21,6 +21,7 @@ from app.schemas import (
     ReviewReportIn,
     SlotBatchCreate,
     SlotOut,
+    SlotUpdate,
     VenueCreate,
     VenueOut,
     VenueUpdate,
@@ -374,6 +375,8 @@ def generate_court_slots(
     db: Session = Depends(get_db),
 ):
     get_owned_court(db, court_id, user["user_id"])
+    # Serialize Owner schedule writes for this Court while validating overlaps.
+    db.query(Court).filter(Court.id == court_id).with_for_update().first()
 
     if data.slot_date < datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date():
         raise HTTPException(
@@ -426,6 +429,50 @@ def generate_court_slots(
         db.refresh(slot)
 
     return created_slots
+
+
+@router.put("/slots/{slot_id}", response_model=SlotOut)
+def update_available_slot(
+    slot_id: int,
+    data: SlotUpdate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    slot = db.query(TimeSlot).filter(TimeSlot.id == slot_id).with_for_update().first()
+    if slot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time slot not found")
+    court = get_owned_court(db, slot.court_id, user["user_id"])
+    db.query(Court).filter(Court.id == court.id).with_for_update().first()
+    if slot.status != "AVAILABLE" or db.query(HoldSessionSlot).filter(
+        HoldSessionSlot.active_slot_id == slot.id
+    ).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only unheld AVAILABLE time slots can be edited",
+        )
+    now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+    if data.slot_date < now_vn.date() or (
+        data.slot_date == now_vn.date() and data.start_time <= now_vn.time().replace(tzinfo=None)
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot schedule a time slot in the past")
+    if data.start_time >= data.end_time:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Slot start_time must be earlier than end_time")
+    overlap = db.query(TimeSlot.id).filter(
+        TimeSlot.court_id == slot.court_id,
+        TimeSlot.slot_date == data.slot_date,
+        TimeSlot.id != slot.id,
+        TimeSlot.start_time < data.end_time,
+        TimeSlot.end_time > data.start_time,
+    ).first()
+    if overlap:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Updated time slot overlaps an existing slot")
+    slot.slot_date = data.slot_date
+    slot.start_time = data.start_time
+    slot.end_time = data.end_time
+    slot.version += 1
+    db.commit()
+    db.refresh(slot)
+    return slot
 
 
 @router.post("/reviews/{review_id}/reply", response_model=ReviewOut)

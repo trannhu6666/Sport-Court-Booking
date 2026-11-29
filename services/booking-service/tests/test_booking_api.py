@@ -569,6 +569,82 @@ def test_checked_in_booking_is_not_completed_before_end(client, monkeypatch):
     assert response.json()["status"] == "CHECKED_IN"
 
 
+def test_owner_completes_only_owned_checked_in_booking_and_records_time(client, monkeypatch):
+    import app.api
+    from app.security import Principal, current_principal
+    from main import app as fastapi_app
+
+    api, _, factory = client
+    completed_at = datetime(2030, 1, 1, 12, 0, 0)
+    booking = Booking(booking_code="BK-OWNER-COMPLETE", customer_id=7, venue_id=3, court_id=4, slot_id=554,
+                      hold_id="h-owner-complete", start_time=completed_at-timedelta(hours=1),
+                      end_time=completed_at+timedelta(hours=1), total_amount=25, status="CHECKED_IN",
+                      hold_expires_at=completed_at-timedelta(hours=1), paid_at=completed_at-timedelta(hours=2),
+                      checked_in_at=completed_at-timedelta(minutes=30))
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+    monkeypatch.setattr(app.api, "utcnow", lambda: completed_at)
+    fastapi_app.dependency_overrides[current_principal] = lambda: Principal(8, "OWNER")
+
+    response = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "COMPLETED"
+    assert response.json()["completed_at"] == completed_at.isoformat()
+    with factory() as db:
+        saved = db.get(Booking, booking_id)
+        assert saved.status == "COMPLETED"
+        assert saved.completed_at == completed_at
+
+
+def test_owner_cannot_complete_another_owners_booking(client):
+    from app.security import Principal, current_principal
+    from main import app as fastapi_app
+
+    api, _, factory = client
+    booking = Booking(booking_code="BK-OTHER-OWNER", customer_id=7, venue_id=3, court_id=4, slot_id=555,
+                      hold_id="h-other-owner", start_time=datetime.utcnow(), end_time=datetime.utcnow()+timedelta(hours=1),
+                      total_amount=25, status="CHECKED_IN", hold_expires_at=datetime.utcnow(), paid_at=datetime.utcnow(),
+                      checked_in_at=datetime.utcnow())
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+    fastapi_app.dependency_overrides[current_principal] = lambda: Principal(9, "OWNER")
+
+    response = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
+
+    assert response.status_code == 403
+    with factory() as db:
+        saved = db.get(Booking, booking_id)
+        assert saved.status == "CHECKED_IN"
+        assert saved.completed_at is None
+
+
+def test_owner_completion_requires_checkin_and_is_idempotent(client):
+    from app.security import Principal, current_principal
+    from main import app as fastapi_app
+
+    api, _, factory = client
+    booking = Booking(booking_code="BK-NOT-CHECKED-IN", customer_id=7, venue_id=3, court_id=4, slot_id=556,
+                      hold_id="h-not-checked-in", start_time=datetime.utcnow(), end_time=datetime.utcnow()+timedelta(hours=1),
+                      total_amount=25, status="CONFIRMED", hold_expires_at=datetime.utcnow(), paid_at=datetime.utcnow())
+    with factory() as db:
+        db.add(booking); db.commit(); db.refresh(booking); booking_id=booking.id
+    fastapi_app.dependency_overrides[current_principal] = lambda: Principal(8, "OWNER")
+
+    rejected = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
+    assert rejected.status_code == 409
+    with factory() as db:
+        saved = db.get(Booking, booking_id)
+        saved.status = "CHECKED_IN"
+        saved.checked_in_at = datetime.utcnow()
+        db.commit()
+
+    first = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
+    second = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
+    assert first.status_code == second.status_code == 200
+    assert first.json()["completed_at"] == second.json()["completed_at"]
+
+
 def test_cancellation_rejected_after_window(client):
     api, _, factory = client
     booking = Booking(booking_code="BK-LATE", customer_id=7, venue_id=3, court_id=4, slot_id=56, hold_id="h-late",
@@ -654,3 +730,57 @@ def test_customer_cannot_call_internal_endpoint_without_internal_credential(clie
     api.app.dependency_overrides.pop(app.security.require_internal, None)
     response = api.get("/internal/bookings/1/payment-context")
     assert response.status_code == 401
+
+
+def test_owner_creates_walk_in_booking_from_verified_venue_and_server_hold(client, context):
+    api, court, factory = client
+    context["principal"] = type(context["principal"])(8, "OWNER")
+    response = api.post("/api/v1/owner/bookings/walk-in", headers={"Idempotency-Key": "walkin-create-1"}, json={
+        "slot_ids": [301, 302], "guest_name": "Walk-in Guest", "guest_phone": "0900000000",
+    })
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["customer_id"] is None
+    assert body["guest_name"] == "Walk-in Guest"
+    assert body["guest_phone"] == "0900000000"
+    assert body["guest_email"] is None
+    assert body["hold_owner_id"] == 8
+    assert body["status"] == "PENDING_PAYMENT"
+    assert body["total_amount"] == "50.00"
+    assert court.sessions[body["hold_session_id"]]["customer_id"] == 8
+    with factory() as db:
+        saved = db.get(Booking, body["id"])
+        assert saved.customer_id is None and len(saved.slots) == 2
+
+
+def test_walk_in_booking_requires_owner_and_idempotency(client, context):
+    api, court, _ = client
+    body = {"slot_ids": [303], "guest_name": "Guest", "guest_phone": "0900000000"}
+    assert api.post("/api/v1/owner/bookings/walk-in", json=body).status_code == 403
+    context["principal"] = type(context["principal"])(8, "OWNER")
+    assert api.post("/api/v1/owner/bookings/walk-in", json=body).status_code == 422
+    assert api.post("/api/v1/owner/bookings/walk-in", headers={"Idempotency-Key": "walkin-once"}, json=body).status_code == 201
+    replay = api.post("/api/v1/owner/bookings/walk-in", headers={"Idempotency-Key": "walkin-once"}, json=body)
+    assert replay.status_code == 201
+    assert replay.json()["id"]
+    assert court.holds == 1
+
+
+def test_walk_in_payment_requires_booking_ownership_and_uses_payment_service(client, context, monkeypatch):
+    import app.api
+
+    api, _, _ = client
+    context["principal"] = type(context["principal"])(8, "OWNER")
+    booking_response = api.post("/api/v1/owner/bookings/walk-in", headers={"Idempotency-Key": "walkin-pay-create"}, json={
+        "slot_ids": [304], "guest_name": "Guest", "guest_phone": "0900000000",
+    })
+    booking_id = booking_response.json()["id"]
+    calls = []
+    monkeypatch.setattr(app.api.payment_gateway, "record_walk_in_payment", lambda *args: calls.append(args) or {
+        "payment": {"booking_id": booking_id, "method": args[2], "status": "SUCCESS"},
+        "notification_status": "SENT",
+    })
+    response = api.post(f"/api/v1/owner/bookings/{booking_id}/offline-payment", headers={"Idempotency-Key": "offline-1"}, json={"method": "CASH"})
+    assert response.status_code == 200, response.text
+    assert response.json()["notification_status"] == "SENT"
+    assert calls and calls[0][1:3] == (8, "CASH")

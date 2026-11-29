@@ -17,6 +17,19 @@ class FakeBooking:
     def payment_context(self, booking_id):
         return {**self.context, "booking_id": booking_id}
 
+    def walk_in_payment_context(self, booking_id, owner_id):
+        return {"booking_id": booking_id, "owner_id": owner_id, "total_amount": Decimal("50.00"),
+                "status": "PENDING_PAYMENT"}
+
+    def owner_booking_ids(self, owner_id, venue_id):
+        return [501, 502, 503] if owner_id == 8 and venue_id == 3 else []
+
+    def owner_booking_access(self, booking_id, owner_id):
+        from fastapi import HTTPException
+        if owner_id != 8 or booking_id not in {501, 502, 503}:
+            raise HTTPException(403, "Booking is outside this Owner's access")
+        return {"booking_id": booking_id}
+
 
 @pytest.fixture
 def identity():

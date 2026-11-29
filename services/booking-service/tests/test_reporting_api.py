@@ -66,3 +66,31 @@ def test_admin_checkin_audit_role_filters_and_pagination(client, context):
     all_rows = api.get("/api/v1/admin/check-ins", params={"limit": 10}).json()
     assert len(all_rows) == 3
     assert any(item["booking_id"] is None and item["venue_id"] is None for item in all_rows)
+
+
+def test_admin_bookings_support_status_search_hcmc_date_and_stable_pagination(client, context):
+    api, _, factory = client
+    context["principal"] = Principal(1, "ADMIN")
+    start = datetime(2030, 1, 1, 17, 0, 0)  # 2030-01-02 00:00 Asia/Ho_Chi_Minh
+    rows = [
+        Booking(booking_code="ADM-FILTER-A", customer_id=7, venue_id=3, court_id=4, slot_id=801,
+                hold_id="adm-filter-a", start_time=start, end_time=start + timedelta(hours=1),
+                total_amount=25, status="CONFIRMED", hold_expires_at=start),
+        Booking(booking_code="ADM-FILTER-B", customer_id=7, venue_id=3, court_id=4, slot_id=802,
+                hold_id="adm-filter-b", start_time=start + timedelta(hours=1), end_time=start + timedelta(hours=2),
+                total_amount=25, status="CANCELLED", hold_expires_at=start),
+        Booking(booking_code="ADM-FILTER-C", customer_id=7, venue_id=3, court_id=4, slot_id=803,
+                hold_id="adm-filter-c", start_time=start - timedelta(hours=1), end_time=start,
+                total_amount=25, status="CONFIRMED", hold_expires_at=start),
+    ]
+    with factory() as db:
+        db.add_all(rows)
+        db.commit()
+
+    filtered = api.get("/api/v1/admin/bookings", params={
+        "q": "ADM-FILTER", "status": "CONFIRMED", "date_from": "2030-01-02", "date_to": "2030-01-02", "limit": 1,
+    })
+    assert filtered.status_code == 200
+    assert [item["booking_code"] for item in filtered.json()] == ["ADM-FILTER-A"]
+    assert api.get("/api/v1/admin/bookings", params={"date_from": "2030-01-03", "date_to": "2030-01-02"}).status_code == 422
+    assert api.get("/api/v1/admin/bookings", params={"status": "NOT_A_STATUS"}).status_code == 422

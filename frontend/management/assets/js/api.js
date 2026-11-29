@@ -44,6 +44,7 @@
   function request(path, options) {
     var settings = options || {};
     var headers = { Accept: "application/json" };
+    Object.keys(settings.headers || {}).forEach(function (key) { headers[key] = settings.headers[key]; });
     var token = settings.auth === false ? "" : readToken();
     if (token) headers.Authorization = "Bearer " + token;
     var requestOptions = { method: settings.method || "GET", headers: headers };
@@ -69,14 +70,42 @@
     });
   }
 
+  function uploadCourtMedia(courtId, file, isPrimary) {
+    var token = readToken();
+    if (!token) return Promise.reject(new ApiError(401, "Bearer token required", "Sign in again before uploading media."));
+    var body = new window.FormData();
+    body.append("file", file);
+    body.append("is_primary", isPrimary ? "true" : "false");
+    return window.fetch(gatewayBasePath + "/api/v1/owner/courts/" + encodeURIComponent(courtId) + "/media", {
+      method: "POST",
+      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+      body: body
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (result) {
+        if (!response.ok) {
+          if (response.status === 401) {
+            clearToken();
+            window.dispatchEvent(new window.CustomEvent("management:unauthorized"));
+          }
+          throw new ApiError(response.status, result.detail, response.status + " " + response.statusText);
+        }
+        return result;
+      });
+    }).catch(function (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, error && error.message, "Could not connect to the API Gateway.");
+    });
+  }
+
   window.CourtApi = {
     gatewayBasePath: gatewayBasePath,
     ApiError: ApiError,
     get: function (path) { return request(path); },
-    post: function (path, body, authenticated) { return request(path, { method: "POST", body: body, auth: authenticated !== false }); },
+    post: function (path, body, authenticated, headers) { return request(path, { method: "POST", body: body, auth: authenticated !== false, headers: headers }); },
     put: function (path, body) { return request(path, { method: "PUT", body: body }); },
     patch: function (path, body) { return request(path, { method: "PATCH", body: body }); },
     delete: function (path) { return request(path, { method: "DELETE" }); },
+    uploadCourtMedia: uploadCourtMedia,
     login: function (email, password) {
       return request("/api/v1/auth/login", { method: "POST", body: { email: email, password: password }, auth: false });
     },

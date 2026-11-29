@@ -76,6 +76,14 @@ class VenueUpdate(BaseModel):
     status: Optional[Literal["ACTIVE", "INACTIVE"]] = None
 
 
+class AdminVenueCreate(VenueCreate):
+    owner_id: int = Field(..., gt=0)
+
+
+class AdminCourtCreate(CourtCreate):
+    venue_id: int = Field(..., gt=0)
+
+
 class VenueOut(BaseModel):
     id: int
     owner_id: int
@@ -98,6 +106,12 @@ class SlotIntervalIn(BaseModel):
 class SlotBatchCreate(BaseModel):
     slot_date: date
     slots: List[SlotIntervalIn] = Field(..., min_length=1)
+
+
+class SlotUpdate(BaseModel):
+    slot_date: date
+    start_time: time
+    end_time: time
 
 
 class SlotOut(BaseModel):

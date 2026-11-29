@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 import jwt
 import pymysql
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -414,6 +414,44 @@ def get_user(user_id: int):
     if not row:
         raise HTTPException(404, "User not found")
     return public_user(row)
+
+
+@app.get("/internal/users/summaries", tags=["internal"])
+def internal_user_summaries(
+    user_ids: list[int] = Query(min_length=1, max_length=100),
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+):
+    configured = os.getenv("INTERNAL_TOKEN", "")
+    if not configured:
+        raise HTTPException(503, "Internal service authentication is not configured")
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, configured):
+        raise HTTPException(401, "Invalid internal service credential")
+    ids = sorted(set(user_ids))
+    if any(user_id <= 0 for user_id in ids):
+        raise HTTPException(422, "User IDs must be positive")
+    placeholders = ",".join("?" for _ in ids)
+    with connection() as conn:
+        rows = conn.execute(
+            f"SELECT id,full_name,phone FROM users WHERE id IN ({placeholders})", tuple(ids)
+        ).fetchall()
+    return [{"id": row["id"], "full_name": row["full_name"], "phone": row["phone"]} for row in rows]
+
+
+@app.get("/internal/users/{user_id}/role", tags=["internal"])
+def internal_user_role(
+    user_id: int,
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+):
+    configured = os.getenv("INTERNAL_TOKEN", "")
+    if not configured:
+        raise HTTPException(503, "Internal service authentication is not configured")
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, configured):
+        raise HTTPException(401, "Invalid internal service credential")
+    with connection() as conn:
+        row = conn.execute("SELECT id, `role`, is_active FROM users WHERE id=?", (user_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "User not found")
+    return {"user_id": row["id"], "role": row["role"], "is_active": bool(row["is_active"])}
 
 
 @app.patch("/api/v1/admin/users/{user_id}/status", tags=["admin"])

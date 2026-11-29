@@ -9,7 +9,8 @@ from app.models import Booking
 
 def send_confirmation_email(booking: Booking, settings: Settings) -> None:
     """Send a booking confirmation through configured SMTP; callers persist delivery state."""
-    if not booking.customer_email:
+    recipient_email = getattr(booking, "guest_email", None) or booking.customer_email
+    if not recipient_email:
         raise RuntimeError("Verified customer email is unavailable")
     required = (settings.smtp_host, settings.smtp_username, settings.smtp_app_password, settings.smtp_from)
     if not all(required):
@@ -24,7 +25,7 @@ def send_confirmation_email(booking: Booking, settings: Settings) -> None:
     message = EmailMessage()
     message["Subject"] = f"Xác nhận đặt sân {booking.booking_code}"
     message["From"] = settings.smtp_from
-    message["To"] = booking.customer_email
+    message["To"] = recipient_email
     local_start = start.astimezone(ZoneInfo("Asia/Ho_Chi_Minh"))
     local_end = end.astimezone(ZoneInfo("Asia/Ho_Chi_Minh"))
     court_name = getattr(booking, "court_name", None) or f"Sân #{booking.court_id}"

@@ -22,6 +22,25 @@ class BookingCreate(BaseModel):
         return self.slot_ids if self.slot_ids is not None else [int(self.slot_id)]
 
 
+class WalkInBookingCreate(BaseModel):
+    slot_ids: list[int] = Field(min_length=1, max_length=20)
+    guest_name: str = Field(min_length=1, max_length=120)
+    guest_phone: str = Field(min_length=7, max_length=32)
+    guest_email: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def validate_walk_in(self):
+        self.guest_name = self.guest_name.strip()
+        self.guest_phone = self.guest_phone.strip()
+        if not self.guest_name or not self.guest_phone:
+            raise ValueError("Guest name and phone are required")
+        if len(self.slot_ids) != len(set(self.slot_ids)):
+            raise ValueError("Duplicate slot IDs are not allowed")
+        if self.guest_email is not None:
+            self.guest_email = self.guest_email.strip() or None
+        return self
+
+
 class BookingSlotRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,7 +60,12 @@ class BookingRead(BaseModel):
 
     id: int
     booking_code: str
-    customer_id: int
+    customer_id: int | None = None
+    guest_name: str | None = None
+    guest_phone: str | None = None
+    guest_email: str | None = None
+    customer_name: str | None = None
+    customer_phone: str | None = None
     venue_id: int
     court_id: int
     slot_id: int
@@ -57,15 +81,34 @@ class BookingRead(BaseModel):
     completed_at: datetime | None = None
     hold_session_id: str | None = None
     hold_session_status: str | None = None
+    hold_owner_id: int | None = None
     slots: list[BookingSlotRead] = Field(default_factory=list)
 
 
 class PaymentContext(BaseModel):
     booking_id: int
-    customer_id: int
+    customer_id: int | None
     total_amount: Decimal
     status: str
     hold_expires_at: datetime
+
+
+class WalkInPaymentContext(BaseModel):
+    booking_id: int
+    owner_id: int
+    total_amount: Decimal
+    status: str
+    hold_expires_at: datetime
+
+
+class WalkInPaymentCreate(BaseModel):
+    method: str = Field(pattern="^(CASH|BANK_TRANSFER)$")
+
+
+class WalkInPaymentResult(BaseModel):
+    booking: BookingRead
+    payment: dict
+    notification_status: str
 
 
 class PaymentResult(BaseModel):

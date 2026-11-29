@@ -11,6 +11,7 @@ class Settings(BaseSettings):
 
     INTERNAL_TOKEN: str = ""
     BOOKING_SERVICE_URL: str = "http://booking-service:8003"
+    AUTH_SERVICE_URL: str = "http://auth-service:8001"
 
     UPLOAD_DIR: str = "/app/uploads"
     MAX_UPLOAD_SIZE: int = 20 * 1024 * 1024

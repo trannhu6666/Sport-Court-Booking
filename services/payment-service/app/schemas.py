@@ -10,6 +10,12 @@ class PaymentCreate(BaseModel):
     method: Literal["MOCK", "VNPAY"] = "MOCK"
 
 
+class WalkInPaymentCreate(BaseModel):
+    booking_id: int = Field(gt=0)
+    owner_id: int = Field(gt=0)
+    method: Literal["CASH", "BANK_TRANSFER"]
+
+
 class PaymentSimulate(BaseModel):
     result: Literal["SUCCESS", "FAILED"]
     failure_reason: str | None = Field(default=None, max_length=255)
@@ -21,7 +27,8 @@ class PaymentRead(BaseModel):
     id: int
     payment_code: str
     booking_id: int
-    customer_id: int
+    customer_id: int | None = None
+    owner_id: int | None = None
     amount: Decimal
     method: str
     status: str
@@ -44,6 +51,11 @@ class PaymentResult(BaseModel):
     payment: PaymentRead
     attempt_no: int | None = None
     notification_status: str | None = None
+
+
+class WalkInPaymentResult(BaseModel):
+    payment: PaymentRead
+    notification_status: Literal["PENDING", "SENT"]
 
 
 class VnpayUrlResult(BaseModel):

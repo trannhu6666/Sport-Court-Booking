@@ -11,7 +11,7 @@ def test_booking_gateway_sends_shared_internal_token(monkeypatch):
             pass
 
         def json(self):
-            return {"total_amount": "250000.00"}
+            return {"status": "PENDING_PAYMENT", "total_amount": "250000.00"}
 
     monkeypatch.setattr(
         integrations,

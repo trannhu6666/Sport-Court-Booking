@@ -58,6 +58,26 @@ def test_health_reports_database_available(client):
     assert response.json() == {"status": "ok", "service": "auth-service", "database": "ok"}
 
 
+def test_internal_user_summaries_require_shared_token_and_return_minimal_contact(client, monkeypatch):
+    registered = register(client)
+    user_id = registered.json()["user"]["id"]
+    monkeypatch.setenv("INTERNAL_TOKEN", "test-only-internal-token")
+    denied = client.get("/internal/users/summaries", params={"user_ids": user_id})
+    allowed = client.get("/internal/users/summaries", params={"user_ids": user_id}, headers={"X-Internal-Token": "test-only-internal-token"})
+    assert denied.status_code == 401
+    assert allowed.status_code == 200
+    assert allowed.json() == [{"id": user_id, "full_name": "Test Customer", "phone": None}]
+
+
+def test_internal_role_lookup_requires_shared_token_and_returns_role_only(client, monkeypatch):
+    monkeypatch.setenv("INTERNAL_TOKEN", "test-only-internal-token")
+    denied = client.get("/internal/users/1/role")
+    allowed = client.get("/internal/users/1/role", headers={"X-Internal-Token": "test-only-internal-token"})
+    assert denied.status_code == 401
+    assert allowed.status_code == 200
+    assert allowed.json() == {"user_id": 1, "role": "ADMIN", "is_active": True}
+
+
 def test_register_returns_customer_and_required_jwt_claims(client):
     response = register(client)
 

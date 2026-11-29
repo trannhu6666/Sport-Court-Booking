@@ -13,7 +13,7 @@
     var f = filters || {};
     var size = Math.max(1, Math.min(99, Number(f.page_size) || 25));
     var pageNumber = Math.max(1, Number(f.page) || 1);
-    var params = { offset: (pageNumber - 1) * size, limit: size + 1 };
+    var params = { offset: (pageNumber - 1) * size, limit: size + 1, q: f.q, status: f.status, date_from: f.date_from, date_to: f.date_to };
     return window.CourtApi.get("/api/v1/admin/bookings?" + query(params)).then(function (items) {
       if (!Array.isArray(items)) throw new Error("Booking Service returned an unexpected list response.");
       return {
@@ -69,6 +69,15 @@
     setUserRole: function (id, role) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/role", { role: role }); },
     listBookings: listBookings,
     getBooking: function (id) { return window.CourtApi.get("/api/v1/bookings/" + encodeURIComponent(id)); },
+    listPayments: function (pagination) {
+      var options = pagination || {};
+      var offset = Math.max(0, Number(options.offset) || 0);
+      var limit = Math.max(1, Math.min(100, Number(options.limit) || 100));
+      return window.CourtApi.get("/api/v1/admin/payments?" + query({ offset: offset, limit: limit, booking_id: options.booking_id, date_from: options.date_from, date_to: options.date_to })).then(function (items) {
+        if (!Array.isArray(items) || items.length > limit) throw new Error("Payment Service returned an unexpected list response.");
+        return items;
+      });
+    },
     listCheckins: listCheckins
   };
 })();

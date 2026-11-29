@@ -310,3 +310,78 @@ class VenueOwnershipGateway:
             return result["is_owner"]
         except (ValueError, TypeError):
             raise HTTPException(502, "Court ownership response is invalid") from None
+
+
+class PaymentGateway:
+    """Internal adapter for recording an explicitly confirmed walk-in payment."""
+
+    def record_walk_in_payment(self, booking_id: int, owner_id: int, method: str, idempotency_key: str) -> dict:
+        settings = get_settings()
+        if not settings.payment_service_url or not settings.internal_service_token:
+            raise HTTPException(503, "Payment Service integration is not configured")
+        try:
+            response = httpx.post(
+                f"{settings.payment_service_url.rstrip('/')}/internal/payments/walk-in",
+                headers={"X-Internal-Token": settings.internal_service_token, "Idempotency-Key": idempotency_key},
+                json={"booking_id": booking_id, "owner_id": owner_id, "method": method},
+                timeout=8,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Payment Service is unavailable") from exc
+        if response.status_code in {401, 403} or response.status_code >= 500:
+            raise HTTPException(503, "Payment Service is unavailable")
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail")
+            except (ValueError, TypeError, AttributeError):
+                detail = None
+            message_by_status = {
+                404: "Booking was not found in Payment Service context",
+                409: "Booking is not eligible for offline payment",
+                422: "Offline payment request is invalid",
+            }
+            raise HTTPException(response.status_code, message_by_status.get(response.status_code, detail or "Payment Service rejected the offline payment"))
+        try:
+            result = response.json()
+            payment = result["payment"]
+            if not isinstance(payment, dict) or int(payment["booking_id"]) != booking_id or payment["method"] != method or payment["status"] != "SUCCESS":
+                raise ValueError("unexpected payment response")
+            if result.get("notification_status") not in {"SENT", "PENDING"}:
+                raise ValueError("missing callback status")
+            return result
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(502, "Payment Service returned an invalid offline payment response") from None
+
+
+class AuthGateway:
+    """Fetches only customer name/phone summaries from Auth for authorized Owner views."""
+
+    def user_summaries(self, user_ids: list[int]) -> dict[int, dict]:
+        if not user_ids:
+            return {}
+        settings = get_settings()
+        auth_service_url = getattr(settings, "auth_service_url", "")
+        if not auth_service_url or not settings.internal_service_token:
+            raise HTTPException(503, "Auth Service integration is not configured")
+        try:
+            response = httpx.get(
+                f"{auth_service_url.rstrip('/')}/internal/users/summaries",
+                params=[("user_ids", user_id) for user_id in sorted(set(user_ids))],
+                headers={"X-Internal-Token": settings.internal_service_token}, timeout=5,
+            )
+            response.raise_for_status()
+            rows = response.json()
+            if not isinstance(rows, list):
+                raise ValueError("invalid user summary response")
+            result = {}
+            for row in rows:
+                if (not isinstance(row, dict) or type(row.get("id")) is not int
+                        or not isinstance(row.get("full_name"), str)
+                        or (row.get("phone") is not None and not isinstance(row.get("phone"), str))):
+                    raise ValueError("invalid user summary row")
+                result[row["id"]] = {"full_name": row["full_name"], "phone": row.get("phone")}
+            return result
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Auth Service customer details are unavailable") from exc
+        except (ValueError, TypeError):
+            raise HTTPException(502, "Auth Service returned invalid customer details") from None

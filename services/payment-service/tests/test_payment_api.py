@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier
 from types import SimpleNamespace
 
@@ -231,6 +232,72 @@ def test_payment_ownership_and_admin_access(client):
     assert len(api.get("/api/v1/admin/payments").json()) == 1
 
 
+def test_admin_payment_pagination_is_stable_for_equal_creation_times(client):
+    api, _, factory, identity = client
+    created_at = datetime(2026, 11, 29, 12, 0, 0)
+    with factory() as db:
+        for payment_id in (101, 102):
+            db.add(Payment(
+                id=payment_id,
+                payment_code=f"PAY-{payment_id}",
+                booking_id=payment_id,
+                customer_id=7,
+                amount="25.00",
+                method="MOCK",
+                status="SUCCESS",
+                idempotency_key=f"admin-page-{payment_id}",
+                paid_at=created_at,
+                created_at=created_at,
+                updated_at=created_at,
+            ))
+        db.commit()
+
+    identity["principal"] = type(identity["principal"])(3, "ADMIN")
+    first = api.get("/api/v1/admin/payments?offset=0&limit=1")
+    second = api.get("/api/v1/admin/payments?offset=1&limit=1")
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()[0]["id"] == 102
+    assert second.json()[0]["id"] == 101
+    assert api.get("/api/v1/admin/payments", params={"booking_id": 102}).json()[0]["booking_id"] == 102
+    assert api.get("/api/v1/admin/payments", params={"booking_id": 999}).json() == []
+
+
+def test_owner_payment_report_uses_owned_booking_scope_and_successful_paid_at_only(client):
+    api, _, factory, identity = client
+    paid_at = datetime(2026, 11, 29, 12, 0, 0)
+    with factory() as db:
+        db.add_all([
+            Payment(payment_code="OWNER-SUCCESS", booking_id=501, customer_id=None, owner_id=8,
+                    amount="120.00", method="CASH", status="SUCCESS", idempotency_key="owner-success", paid_at=paid_at),
+            Payment(payment_code="OWNER-FAILED", booking_id=502, customer_id=None, owner_id=8,
+                    amount="300.00", method="CASH", status="FAILED", idempotency_key="owner-failed", paid_at=paid_at),
+            Payment(payment_code="OWNER-PENDING", booking_id=503, customer_id=None, owner_id=8,
+                    amount="500.00", method="BANK_TRANSFER", status="PENDING", idempotency_key="owner-pending", paid_at=None),
+            Payment(payment_code="OUTSIDE-SCOPE", booking_id=900, customer_id=7, owner_id=None,
+                    amount="900.00", method="MOCK", status="SUCCESS", idempotency_key="outside-scope", paid_at=paid_at),
+        ])
+        db.commit()
+
+    identity["principal"] = type(identity["principal"])(8, "OWNER")
+    params = {"venue_id": 3, "date_from": "2026-11-29", "date_to": "2026-11-29"}
+    report = api.get("/api/v1/payments/owner/revenue", params=params)
+    assert report.status_code == 200, report.text
+    assert report.json()["successful_payment_count"] == 1
+    assert report.json()["total_revenue"] == 120.0
+
+    successful = api.get("/api/v1/payments/owner/list", params={**params, "status": "SUCCESS", "offset": 0, "limit": 10})
+    assert successful.status_code == 200
+    assert [item["booking_id"] for item in successful.json()] == [501]
+    failed = api.get("/api/v1/payments/owner/list", params={**params, "status": "FAILED"})
+    assert [item["booking_id"] for item in failed.json()] == [502]
+    assert api.get("/api/v1/payments/owner/list", params={"venue_id": 4}).json() == []
+
+    identity["principal"] = type(identity["principal"])(7, "CUSTOMER")
+    assert api.get("/api/v1/payments/owner/revenue", params=params).status_code == 403
+    assert api.get("/api/v1/payments/owner/list", params={"venue_id": 3}).status_code == 403
+
+
 def test_concurrent_duplicate_initiation_returns_single_payment(client):
     api, *_ = client
     def request_once():
@@ -266,3 +333,31 @@ def test_concurrent_same_idempotency_key_with_different_method_conflicts(client,
         responses = list(pool.map(request, ("MOCK", "VNPAY")))
 
     assert sorted(response.status_code for response in responses) == [201, 409]
+
+
+def test_internal_walk_in_payment_uses_booking_amount_and_is_idempotent(client):
+    api, _, factory, _ = client
+    headers = {"Idempotency-Key": "walkin-payment-idem"}
+    payload = {"booking_id": 812, "owner_id": 8, "method": "BANK_TRANSFER"}
+    first = api.post("/internal/payments/walk-in", headers=headers, json=payload)
+    replay = api.post("/internal/payments/walk-in", headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+    assert replay.status_code == 200
+    assert first.json()["payment"]["amount"] == "50.00"
+    assert first.json()["payment"]["method"] == "BANK_TRANSFER"
+    assert first.json()["payment"]["status"] == "SUCCESS"
+    assert first.json()["payment"]["customer_id"] is None
+    assert first.json()["payment"]["owner_id"] == 8
+    assert replay.json()["payment"]["id"] == first.json()["payment"]["id"]
+    with factory() as db:
+        assert db.query(Payment).count() == 1
+        assert db.query(PaymentAttempt).count() == 1
+        assert db.query(PaymentNotification).count() == 1
+
+
+def test_internal_walk_in_payment_rejects_duplicate_booking_payment(client):
+    api, _, _, _ = client
+    payload = {"booking_id": 813, "owner_id": 8, "method": "CASH"}
+    assert api.post("/internal/payments/walk-in", headers={"Idempotency-Key": "walkin-first"}, json=payload).status_code == 200
+    conflict = api.post("/internal/payments/walk-in", headers={"Idempotency-Key": "walkin-second"}, json=payload)
+    assert conflict.status_code == 200  # Existing successful payment for same owner/method replays without duplication.

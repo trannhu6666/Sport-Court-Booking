@@ -1,0 +1,276 @@
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import BigInteger, Integer, create_engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.models import Court, CourtMedia, SportCategory, TimeSlot, Venue
+from app.routers import admin, owner
+from app.security import get_current_user
+
+
+@compiles(BigInteger, "sqlite")
+def compile_big_int_for_sqlite(_type, _compiler, **_kwargs):
+    return "INTEGER"
+
+
+def make_client(monkeypatch, tmp_path, role="ADMIN"):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'admin-court.sqlite3'}",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    def override_db():
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app = FastAPI()
+    app.include_router(admin.router)
+    app.include_router(owner.router)
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": 1, "role": role}
+    monkeypatch.setattr(admin, "settings", SimpleNamespace(AUTH_SERVICE_URL="http://auth-service:8001", INTERNAL_TOKEN="test-token"))
+    with factory() as db:
+        db.add(SportCategory(name="Tennis", status="ACTIVE"))
+        db.commit()
+    return TestClient(app), factory, engine
+
+
+def test_admin_can_create_and_edit_venue_and_court_after_auth_owner_verification(monkeypatch, tmp_path):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"user_id": 8, "role": "OWNER", "is_active": True}
+
+    monkeypatch.setattr(admin.httpx, "get", lambda url, **kwargs: calls.append((url, kwargs)) or Response())
+    client, factory, engine = make_client(monkeypatch, tmp_path)
+    try:
+        venue = client.post("/api/v1/admin/venues", json={"owner_id": 8, "name": "North Court", "address": "Central", "status": "ACTIVE"})
+        assert venue.status_code == 201, venue.text
+        venue_id = venue.json()["id"]
+        assert venue.json()["owner_id"] == 8
+        assert calls[0][0] == "http://auth-service:8001/internal/users/8/role"
+        assert calls[0][1]["headers"] == {"X-Internal-Token": "test-token"}
+
+        updated_venue = client.put(f"/api/v1/admin/venues/{venue_id}", json={"name": "North Courts", "address": "Updated address"})
+        assert updated_venue.status_code == 200
+        assert updated_venue.json()["name"] == "North Courts"
+
+        court = client.post(f"/api/v1/admin/venues/{venue_id}/courts", json={
+            "venue_id": venue_id, "sport_category_id": 1, "name": "Court A", "price_per_hour": "150000", "status": "ACTIVE"
+        })
+        assert court.status_code == 201, court.text
+        updated_court = client.put(f"/api/v1/admin/courts/{court.json()['id']}", json={"name": "Court A1", "price_per_hour": "175000"})
+        assert updated_court.status_code == 200
+        assert updated_court.json()["name"] == "Court A1"
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_admin_cannot_assign_missing_or_non_owner_identity(monkeypatch, tmp_path):
+    class Response:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"user_id": 8, "role": "CUSTOMER", "is_active": True}
+
+    monkeypatch.setattr(admin.httpx, "get", lambda *_args, **_kwargs: Response())
+    client, _factory, engine = make_client(monkeypatch, tmp_path)
+    try:
+        response = client.post("/api/v1/admin/venues", json={"owner_id": 8, "name": "Invalid", "address": "Nowhere", "status": "ACTIVE"})
+        assert response.status_code == 422
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_cannot_call_admin_create_venue(monkeypatch, tmp_path):
+    client, _factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        response = client.post("/api/v1/admin/venues", json={"owner_id": 8, "name": "No", "address": "Access", "status": "ACTIVE"})
+        assert response.status_code == 403
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_can_edit_only_an_available_slot_in_their_venue(monkeypatch, tmp_path):
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        future_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=1)
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.flush()
+            available = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            held = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(10), end_time=time(11), status="HOLD", version=1)
+            other_owner_venue = Venue(owner_id=2, name="Other Venue", address="Address", status="ACTIVE")
+            db.add_all([available, held, other_owner_venue])
+            db.flush()
+            foreign_court = Court(venue_id=other_owner_venue.id, sport_category_id=1, name="Foreign Court", price_per_hour=100000, status="ACTIVE")
+            db.add(foreign_court)
+            db.flush()
+            foreign_slot = TimeSlot(court_id=foreign_court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            db.add(foreign_slot)
+            db.commit()
+            available_id, held_id, foreign_id = available.id, held.id, foreign_slot.id
+
+        updated = client.put(f"/api/v1/owner/slots/{available_id}", json={
+            "slot_date": future_date.isoformat(), "start_time": "08:30:00", "end_time": "09:30:00"
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["start_time"].startswith("08:30")
+        assert updated.json()["version"] == 2
+
+        overlap_response = client.put(f"/api/v1/owner/slots/{available_id}", json={
+            "slot_date": future_date.isoformat(), "start_time": "10:00:00", "end_time": "11:00:00"
+        })
+        assert overlap_response.status_code == 409
+
+        held_response = client.put(f"/api/v1/owner/slots/{held_id}", json={
+            "slot_date": future_date.isoformat(), "start_time": "11:00:00", "end_time": "12:00:00"
+        })
+        assert held_response.status_code == 409
+
+        foreign_response = client.put(f"/api/v1/owner/slots/{foreign_id}", json={
+            "slot_date": future_date.isoformat(), "start_time": "09:00:00", "end_time": "10:00:00"
+        })
+        assert foreign_response.status_code == 403
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_image_upload_persists_only_cloudinary_secure_url_and_replaces_primary(monkeypatch, tmp_path):
+    from app.routers import owner
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    uploads = []
+
+    def upload(_stream, **kwargs):
+        uploads.append(kwargs)
+        return {"secure_url": f"https://res.cloudinary.com/test-cloud/image/upload/{len(uploads)}.png"}
+
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", upload)
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.commit()
+            court_id = court.id
+
+        png = b"\x89PNG\r\n\x1a\n" + b"test-image-bytes"
+        first = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court.png", png, "image/png")},
+            data={"is_primary": "true"},
+        )
+        assert first.status_code == 201, first.text
+        assert first.json()["media_url"] == "https://res.cloudinary.com/test-cloud/image/upload/1.png"
+        assert first.json()["is_primary"] is True
+        assert uploads[0]["resource_type"] == "image"
+
+        second = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court-new.png", png, "image/png")},
+            data={"is_primary": "true"},
+        )
+        assert second.status_code == 201, second.text
+        with factory() as db:
+            media = db.query(CourtMedia).order_by(CourtMedia.id).all()
+            assert [(item.media_url, item.is_primary) for item in media] == [
+                ("https://res.cloudinary.com/test-cloud/image/upload/1.png", False),
+                ("https://res.cloudinary.com/test-cloud/image/upload/2.png", True),
+            ]
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(monkeypatch, tmp_path):
+    from app.routers import owner
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    calls = []
+
+    def fail_upload(*_args, **_kwargs):
+        calls.append(True)
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", fail_upload)
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.commit()
+            court_id = court.id
+
+        invalid = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("not-image.png", b"not a PNG", "image/png")},
+        )
+        assert invalid.status_code == 400
+        assert calls == []
+
+        failed = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court.png", b"\x89PNG\r\n\x1a\nvalid-signature", "image/png")},
+        )
+        assert failed.status_code == 502
+        with factory() as db:
+            assert db.query(CourtMedia).count() == 0
+        assert calls == [True]
+
+        monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda *_args, **_kwargs: {"url": "insecure-url-only"})
+        missing_secure_url = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court.png", b"\x89PNG\r\n\x1a\nvalid-signature", "image/png")},
+        )
+        assert missing_secure_url.status_code == 502
+        with factory() as db:
+            assert db.query(CourtMedia).count() == 0
+    finally:
+        client.close()
+        engine.dispose()
