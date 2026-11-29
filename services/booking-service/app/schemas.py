@@ -50,7 +50,7 @@ class BookingRead(BaseModel):
     total_amount: Decimal
     status: str
     hold_expires_at: datetime
-    created_at: datetime
+    created_at: datetime | None = None
     paid_at: datetime | None = None
     confirmed_at: datetime | None = None
     cancelled_at: datetime | None = None

@@ -251,7 +251,7 @@ def create_booking(
             create_idempotency_key=request_key if idempotency_key else None,
             start_time=min(item["start_time"] for item in hold["slots"]),
             end_time=max(item["end_time"] for item in hold["slots"]), total_amount=hold["total_amount"],
-            status="PENDING_PAYMENT", hold_expires_at=hold["expires_at"],
+            status="PENDING_PAYMENT", hold_expires_at=hold["expires_at"], created_at=utcnow(),
         )
         db.add(booking)
         db.flush()

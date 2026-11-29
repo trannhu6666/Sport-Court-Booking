@@ -25,6 +25,8 @@ def test_create_booking_uses_authenticated_customer_and_server_hold(client):
     assert data["customer_id"] == 7
     assert data["total_amount"] == "25.00"
     assert data["status"] == "PENDING_PAYMENT"
+    assert data["created_at"]
+    datetime.fromisoformat(data["created_at"])
     assert court.holds == 1
     assert court.held_slots == [55]
     assert data["slot_id"] == 55

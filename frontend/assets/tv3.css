@@ -151,11 +151,19 @@
 .cb-app[data-page^="customer"] .form-label { font-size: .88rem; }
 .cb-app[data-page^="customer"] .text-secondary.small,
 .cb-app[data-page^="customer"] .small.text-secondary { font-size: .82rem !important; }
+.cb-app[data-page^="customer"] .form-control,
+.cb-app[data-page^="customer"] .form-select { border-radius: 10px; transition: border-color .16s ease, box-shadow .16s ease; }
+.cb-app[data-page^="customer"] .form-select { padding-right: 2.65rem; background-position: right .85rem center; }
+.cb-app[data-page^="customer"] .form-control:disabled,
+.cb-app[data-page^="customer"] .form-select:disabled { background-color: #f1f4f1; color: #6f7b73; }
+.cb-app[data-page^="customer"] .btn:not(.btn-sm) { min-height: 42px; }
 .cb-app[data-page^="customer"] .cb-detail-slot { align-items: center; }
 .cb-app .cb-toast-message { position: fixed; z-index: 1080; top: 1rem; right: 1rem; width: min(28rem, calc(100vw - 2rem)); margin: 0; box-shadow: 0 12px 32px rgba(20, 42, 27, .16); }
 @media (max-width: 575px) {
   .cb-app[data-page^="customer"] .cb-page-title { font-size: 1.75rem; }
   .cb-app[data-page^="customer"] .cb-detail-slot { align-items: flex-start; }
+  .cb-app[data-page="customer-payment"] .cb-countdown-panel { align-items: flex-start; flex-direction: column; }
+  .cb-app[data-page="customer-payment"] .cb-countdown-panel > span { font-size: 1.3rem; white-space: nowrap; }
 }
 @media (max-width: 767px) {
   .cb-app .cb-hero-art { right: -2.7rem; opacity: .35; }

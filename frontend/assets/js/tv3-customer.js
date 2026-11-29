@@ -214,7 +214,7 @@
 
   function setBookingDetails(booking) {
     api.text(document.querySelector("#booking-code"), booking.booking_code);
-    api.text(document.querySelector("#booking-created-at"), booking.created_at ? dateTimeHcmc(booking.created_at) : "Unavailable");
+    api.text(document.querySelector("#booking-created-at"), booking.created_at ? dateTimeHcmc(booking.created_at) : "Not recorded by Booking Service");
     const completionRow = document.querySelector("#completion-time-row");
     const completedAt = document.querySelector("#booking-completed-at");
     if (completionRow && completedAt) {
@@ -662,6 +662,8 @@
       api.text(document.querySelector("#payment-code"), payment.payment_code);
       renderStatus(document.querySelector("#payment-state"), payment.status);
       document.querySelector("#payment-panel").hidden = false;
+      const mockNote = document.querySelector("#mock-payment-note");
+      if (mockNote) mockNote.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       if (checkoutLoading) checkoutLoading.hidden = true;
       simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       payButton.hidden = true;
@@ -844,19 +846,15 @@
     simulateButton.addEventListener("click", async () => {
       if (mockSubmissionInFlight || simulateButton.disabled) return;
       mockSubmissionInFlight = true;
-      const result = document.querySelector("#mock-result").value;
       mockAttemptKey = mockAttemptKey || api.idempotencyKey();
-      api.withBusy(simulateButton, true, "Submitting result…");
+      api.withBusy(simulateButton, true, "Completing MOCK payment…");
       try {
-        const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, { method: "POST", headers: { "Idempotency-Key": mockAttemptKey }, body: JSON.stringify({ result, failure_reason: result === "FAILED" ? "Customer selected MOCK failure" : null }) });
+        const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, { method: "POST", headers: { "Idempotency-Key": mockAttemptKey }, body: JSON.stringify({ result: "SUCCESS" }) });
         mockAttemptKey = null;
         payment = outcome.payment;
         renderStatus(document.querySelector("#payment-state"), payment.status);
         simulateButton.hidden = payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
         await loadPayment();
-        if (result === "FAILED") {
-          api.showMessage(message, "Payment failed. You can try again before your payment time expires.", "warning");
-        }
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { mockSubmissionInFlight = false; api.withBusy(simulateButton, false); }
     });

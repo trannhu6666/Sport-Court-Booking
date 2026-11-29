@@ -199,6 +199,14 @@ test("protected Customer booking pages load Auth before the API client and Custo
   }
 });
 
+test("Checkout MOCK payment only submits a successful result and has no outcome selector", () => {
+  const checkout = fs.readFileSync(path.join(root, "frontend/customer/booking-payment.html"), "utf8");
+  const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
+  assert.doesNotMatch(checkout, /mock-result|Mock test outcome/);
+  assert.doesNotMatch(customer, /mock-result/);
+  assert.match(customer, /body: JSON\.stringify\(\{ result: "SUCCESS" \}\)/);
+});
+
 test("Auth redirect allowlist does not include arbitrary or external destinations", () => {
   for (const route of ["/customer/my-bookings.html", "/customer/booking-detail.html", "/customer/booking-payment.html", "/customer/booking-qr.html", "/customer/checkin-success.html"]) {
     assert.ok(authSource.includes(`"${route}"`));
