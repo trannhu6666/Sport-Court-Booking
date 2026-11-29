@@ -11,16 +11,16 @@
     return window.fetch(path, { headers: { Accept: "application/json" } }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (body) {
         if (!response.ok) {
-          var error = new Error(body && body.detail ? String(body.detail) : "Court Service returned HTTP " + response.status + ".");
+          var error = new Error(body && body.detail ? String(body.detail) : "Request failed (HTTP " + response.status + ").");
           error.status = response.status;
           throw error;
         }
-        if (body === null) throw new Error("Court Service returned an unreadable response.");
+        if (body === null) throw new Error("The service returned an unreadable response.");
         return body;
       });
     }).catch(function (error) {
       if (error.status) throw error;
-      throw new Error("Could not connect to the Court Service through the Gateway.");
+      throw new Error("Could not load court information right now.");
     });
   }
 
@@ -31,6 +31,15 @@
     var values = {};
     parts.forEach(function (part) { if (part.type !== "literal") values[part.type] = part.value; });
     return values.year + "-" + values.month + "-" + values.day;
+  }
+
+  function nowVnClock() {
+    var parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+    }).formatToParts(new Date());
+    var values = {};
+    parts.forEach(function (part) { if (part.type !== "literal") values[part.type] = part.value; });
+    return values.hour + ":" + values.minute + ":" + values.second;
   }
 
   function money(value) {
@@ -44,26 +53,57 @@
     element.textContent = message || "";
   }
 
+  function safeImageUrl(media) {
+    var item = (media || []).filter(function (entry) { return entry.media_type === "IMAGE" && entry.media_url; }).find(function (entry) { return entry.is_primary; }) ||
+      (media || []).find(function (entry) { return entry.media_type === "IMAGE" && entry.media_url; });
+    if (!item) return "";
+    try {
+      var url = new URL(item.media_url, window.location.origin);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+    } catch (_) { return ""; }
+  }
+
+  function bindImageFallbacks(host) {
+    host.querySelectorAll("img[data-court-image]").forEach(function (img) {
+      img.addEventListener("error", function () {
+        var placeholder = document.createElement("div");
+        placeholder.className = "cb-court-image-placeholder mb-3";
+        placeholder.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i><span>Image unavailable</span>';
+        img.replaceWith(placeholder);
+      }, { once: true });
+    });
+  }
+
   function venueCard(venue, compact, detailPrefix) {
     var activeCourts = (venue.courts || []).filter(function (court) { return court.status === "ACTIVE"; });
     if (!activeCourts.length) return "";
-    return '<div class="col-md-6 col-xl-4"><article class="cb-card h-100 p-3"><div class="cb-eyebrow">' + escape(activeCourts.length) + ' active court' + (activeCourts.length === 1 ? "" : "s") + '</div><h3 class="h5 mt-2">' + escape(venue.name) + '</h3><p class="text-secondary mb-3">' + escape(venue.address) + '</p><div class="d-flex flex-wrap gap-2">' + activeCourts.slice(0, compact ? 2 : activeCourts.length).map(function (court) {
-      return '<span class="badge text-bg-light">' + escape(court.name) + (court.sport_name ? " · " + escape(court.sport_name) : "") + '</span>';
+    var imageUrl = activeCourts.map(function (court) { return safeImageUrl(court.media); }).find(Boolean) || "";
+    var image = imageUrl ? '<img data-court-image class="cb-venue-image mb-3" src="' + escape(imageUrl) + '" alt="Sports court at ' + escape(venue.name) + '" loading="lazy">' : '<div class="cb-court-image-placeholder mb-3" aria-label="Venue image unavailable"><i class="bi bi-image" aria-hidden="true"></i><span>Venue photo unavailable</span></div>';
+    return '<div class="col-md-6 col-xl-4"><article class="cb-card h-100 p-3">' + image + '<div class="cb-eyebrow">' + escape(activeCourts.length) + ' active court' + (activeCourts.length === 1 ? "" : "s") + '</div><h3 class="h5 mt-2">' + escape(venue.name) + '</h3><p class="text-secondary mb-3">' + escape(venue.address || "Location unavailable") + '</p><div class="d-grid gap-2">' + activeCourts.slice(0, compact ? 2 : activeCourts.length).map(function (court) {
+      return '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span class="badge text-bg-light">' + escape(court.name) + (court.sport_name ? " · " + escape(court.sport_name) : "") + '</span><span class="small text-secondary">' + escape(money(court.price_per_hour)) + '/hour</span></div>';
     }).join("") + '</div><a class="btn btn-success btn-sm mt-3" href="' + (detailPrefix || "") + 'court-detail.html?venue_id=' + encodeURIComponent(venue.id) + '">View courts and times</a></article></div>';
   }
 
   function initHome() {
     var host = document.querySelector("[data-court-home-results]");
     if (!host) return;
-    request("/api/v1/venues").then(function (venues) {
-      if (!Array.isArray(venues)) throw new Error("Court Service returned an unexpected venue list.");
-      var cards = venues.slice(0, 3).map(function (venue) { return venueCard(venue, true, "customer/"); }).filter(Boolean).join("");
+    function load() {
+      host.textContent = "Finding places to play…";
+      request("/api/v1/venues").then(function (venues) {
+      if (!Array.isArray(venues)) throw new Error("The venue information could not be loaded.");
+      var cards = venues.filter(function (venue) { return venue.status === "ACTIVE"; }).map(function (venue) { return venueCard(venue, true, "customer/"); }).filter(Boolean).slice(0, 3).join("");
       host.className = cards ? "row g-3 mt-1" : "alert alert-light mt-3";
       host.innerHTML = cards || "No active venues with active courts are available yet.";
-    }).catch(function (error) {
+      bindImageFallbacks(host);
+      }).catch(function () {
       host.className = "alert alert-warning mt-3";
-      host.textContent = "Venues are temporarily unavailable. " + error.message;
+      host.innerHTML = 'Courts are temporarily unavailable. <button class="btn btn-sm btn-outline-secondary ms-2" type="button" data-court-home-retry>Try again</button>';
+      });
+    }
+    host.addEventListener("click", function (event) {
+      if (event.target.closest("[data-court-home-retry]")) load();
     });
+    load();
   }
 
   function initSearch() {
@@ -75,7 +115,7 @@
 
     function loadSports() {
       return request("/api/v1/sports").then(function (sports) {
-        if (!Array.isArray(sports)) throw new Error("Court Service returned an unexpected sports list.");
+      if (!Array.isArray(sports)) throw new Error("The sport filters could not be loaded.");
         sports.filter(function (sport) { return sport.status === "ACTIVE"; }).forEach(function (sport) {
           var option = document.createElement("option");
           option.value = String(sport.id);
@@ -86,25 +126,38 @@
     }
 
     function search() {
+      var requestNumber = (form.dataset.searchRequest || 0) * 1 + 1;
+      form.dataset.searchRequest = String(requestNumber);
       var params = new URLSearchParams();
-      ["keyword", "location", "sport_id"].forEach(function (key) {
+      ["keyword", "sport_id"].forEach(function (key) {
         var value = String(form.elements[key].value || "").trim();
         if (value) params.set(key, value);
       });
-      setMessage(message, "Loading venues…");
+      setMessage(message, "Finding courts…");
       results.innerHTML = "";
       return request("/api/v1/venues" + (params.size ? "?" + params.toString() : "")).then(function (venues) {
-        if (!Array.isArray(venues)) throw new Error("Court Service returned an unexpected venue list.");
+        if (requestNumber !== Number(form.dataset.searchRequest)) return;
+        if (!Array.isArray(venues)) throw new Error("The venue information could not be loaded.");
         var cards = venues.map(function (venue) { return venueCard(venue, false); }).filter(Boolean).join("");
         results.innerHTML = cards;
-        setMessage(message, cards ? "Showing venues returned by Court Service." : "No active venues with active courts match your search.", "empty");
+        bindImageFallbacks(results);
+        setMessage(message, cards ? "" : "No active venues with active courts match your search.", cards ? "" : "empty");
       }).catch(function (error) {
+        if (requestNumber !== Number(form.dataset.searchRequest)) return;
         setMessage(message, "Could not load venues. " + error.message, "error");
         results.innerHTML = '<button class="btn btn-outline-secondary" type="button" data-court-search-retry>Retry search</button>';
       });
     }
 
+    var searchTimer;
     form.addEventListener("submit", function (event) { event.preventDefault(); search(); });
+    form.addEventListener("input", function (event) {
+      if (event.target.matches("input")) {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(search, 250);
+      }
+    });
+    sportSelect.addEventListener("change", search);
     results.addEventListener("click", function (event) {
       if (event.target.closest("[data-court-search-retry]")) search();
     });
@@ -126,25 +179,85 @@
     var slotPicker = document.querySelector("[data-slot-picker]");
     var slotMessage = document.querySelector("[data-slot-message]");
     var slotResults = document.querySelector("[data-slot-results]");
+    var selectionPanel = document.querySelector("[data-slot-selection]");
+    var selectedCount = document.querySelector("[data-selected-slot-count]");
+    var selectedEstimate = document.querySelector("[data-selected-slot-estimate]");
+    var continueButton = document.querySelector("[data-continue-booking]");
     var selectedCourt = null;
+    var selectedSlots = new Map();
+    var selectionInFlight = false;
+    var selectionOperationKey = null;
+    var selectionOperationIdentity = null;
+    var availabilityLoading = false;
+    var slotRequestNumber = 0;
+
+    function renderSelection() {
+      var slots = Array.from(selectedSlots.values());
+      if (selectionPanel) selectionPanel.hidden = slots.length === 0;
+      if (selectedCount) selectedCount.textContent = String(slots.length);
+      var hourlyRate = Number(selectedCourt && selectedCourt.price_per_hour);
+      var estimate = slots.reduce(function (sum, slot) {
+        var start = String(slot.start_time || "").split(":").map(Number);
+        var end = String(slot.end_time || "").split(":").map(Number);
+        var duration = ((end[0] * 60 + end[1]) - (start[0] * 60 + start[1])) / 60;
+        return sum + (Number.isFinite(hourlyRate) && duration > 0 ? hourlyRate * duration : 0);
+      }, 0);
+      if (selectedEstimate) selectedEstimate.textContent = slots.length && Number.isFinite(hourlyRate)
+        ? money(estimate) : "Unavailable";
+      if (continueButton) {
+        continueButton.disabled = slots.length === 0 || availabilityLoading || selectionInFlight;
+        continueButton.textContent = "Continue to checkout";
+      }
+      slotResults.querySelectorAll("[data-slot-select]").forEach(function (input) {
+        var selected = selectedSlots.has(String(input.value));
+        input.setAttribute("aria-pressed", selected ? "true" : "false");
+        input.classList.toggle("is-selected", selected);
+        var state = input.querySelector("[data-slot-state]");
+        if (state) state.textContent = selected ? "Selected" : "Select this time";
+        var badge = input.querySelector(".badge");
+        if (badge) {
+          badge.textContent = selected ? "SELECTED" : "AVAILABLE";
+          badge.className = "badge " + (selected ? "text-bg-primary" : "text-bg-success");
+        }
+      });
+    }
 
     function loadSlots() {
       if (!selectedCourt) return;
+      var requestNumber = ++slotRequestNumber;
       var targetDate = dateInput.value;
+      availabilityLoading = true;
+      renderSelection();
       setMessage(slotMessage, "Loading time slots…");
       slotResults.innerHTML = "";
       request("/api/v1/courts/" + encodeURIComponent(selectedCourt.id) + "/slots?date=" + encodeURIComponent(targetDate)).then(function (slots) {
-        if (!Array.isArray(slots)) throw new Error("Court Service returned an unexpected time-slot list.");
+        if (requestNumber !== slotRequestNumber) return;
+        if (!Array.isArray(slots)) throw new Error("Time availability could not be loaded.");
+        var currentDate = todayVn();
+        var currentTime = nowVnClock();
+        var selectable = function (slot) {
+          return slot.status === "AVAILABLE" && (targetDate > currentDate || (targetDate === currentDate && String(slot.start_time) > currentTime));
+        };
+        var availableIds = new Set(slots.filter(selectable).map(function (slot) { return String(slot.id); }));
+        Array.from(selectedSlots.keys()).forEach(function (id) { if (!availableIds.has(id)) selectedSlots.delete(id); });
         if (!slots.length) {
+          availabilityLoading = false;
           setMessage(slotMessage, "No time slots are listed for this date.", "empty");
+          renderSelection();
           return;
         }
         slotResults.innerHTML = slots.map(function (slot) {
-          var available = slot.status === "AVAILABLE";
-          return '<div class="col-sm-6 col-lg-4"><div class="cb-card h-100 p-3"><div class="d-flex justify-content-between gap-2"><strong>' + escape(String(slot.start_time).slice(0, 5)) + ' – ' + escape(String(slot.end_time).slice(0, 5)) + '</strong><span class="badge ' + (available ? "text-bg-success" : "text-bg-secondary") + '">' + escape(slot.status) + '</span></div>' + (available ? '<button type="button" class="btn btn-success btn-sm mt-3 w-100" data-select-slot="' + escape(slot.id) + '">Continue with this time</button>' : '<button type="button" class="btn btn-outline-secondary btn-sm mt-3 w-100" disabled>Unavailable</button>') + '</div></div>';
+          var available = selectable(slot);
+          var checked = selectedSlots.has(String(slot.id));
+          return '<div class="col-sm-6 col-lg-4">' + (available ? '<button type="button" class="cb-card cb-slot-card h-100 p-3 w-100 text-start ' + (checked ? 'is-selected' : 'is-available') + '" value="' + escape(slot.id) + '" data-slot-select aria-pressed="' + (checked ? 'true' : 'false') + '" aria-label="' + escape(checked ? 'Deselect' : 'Select') + ' time ' + escape(String(slot.start_time).slice(0, 5)) + ' to ' + escape(String(slot.end_time).slice(0, 5)) + '"><span class="d-flex justify-content-between gap-2"><strong>' + escape(String(slot.start_time).slice(0, 5)) + ' – ' + escape(String(slot.end_time).slice(0, 5)) + '</strong><span class="badge ' + (checked ? 'text-bg-primary' : 'text-bg-success') + '">' + escape(checked ? 'SELECTED' : 'AVAILABLE') + '</span></span><span class="small d-block mt-3" data-slot-state>' + (checked ? 'Selected' : 'Select this time') + '</span></button>' : '<button type="button" class="cb-card cb-slot-card is-unavailable h-100 p-3 w-100 text-start" disabled aria-label="Unavailable time ' + escape(String(slot.start_time).slice(0, 5)) + ' to ' + escape(String(slot.end_time).slice(0, 5)) + '"><strong>' + escape(String(slot.start_time).slice(0, 5)) + ' – ' + escape(String(slot.end_time).slice(0, 5)) + '</strong></button>') + '</div>';
         }).join("");
-        setMessage(slotMessage, "Only slots marked AVAILABLE can continue to booking.");
+        availabilityLoading = false;
+        renderSelection();
+        setMessage(slotMessage, "");
       }).catch(function (error) {
+        if (requestNumber !== slotRequestNumber) return;
+        availabilityLoading = false;
+        renderSelection();
         setMessage(slotMessage, error.status === 404 ? "This court or date was not found." : "Could not load availability. " + error.message, "error");
         slotResults.innerHTML = '<button class="btn btn-outline-secondary" type="button" data-slot-retry>Retry</button>';
       });
@@ -154,6 +267,8 @@
       var button = event.target.closest("[data-view-slots]");
       if (!button) return;
       selectedCourt = JSON.parse(button.dataset.court);
+      selectedSlots.clear();
+      renderSelection();
       document.querySelector("[data-selected-court-name]").textContent = selectedCourt.name;
       slotPicker.hidden = false;
       loadSlots();
@@ -161,26 +276,94 @@
     });
     dateInput.value = todayVn();
     dateInput.min = todayVn();
-    dateInput.addEventListener("change", loadSlots);
+    if (params.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(params.get("date")) && params.get("date") >= todayVn()) dateInput.value = params.get("date");
+    dateInput.addEventListener("change", function () { selectedSlots.clear(); renderSelection(); loadSlots(); });
+    slotResults.addEventListener("click", function (event) {
+      var input = event.target.closest("[data-slot-select]");
+      if (!input || !selectedCourt) return;
+      if (!/^\d+$/.test(input.value) || Number(input.value) < 1) {
+        setMessage(slotMessage, "An invalid time was returned. Refresh availability and try again.", "error");
+        return;
+      }
+      if (!selectedSlots.has(String(input.value))) {
+        var card = input;
+        var timeText = card.querySelector("strong") ? card.querySelector("strong").textContent.split(" – ") : [];
+        var currentDate = todayVn();
+        var currentTime = nowVnClock();
+        if (dateInput.value < currentDate || (dateInput.value === currentDate && String(timeText[0] || "") + ":00" <= currentTime)) {
+          input.disabled = true;
+          input.classList.remove("is-selected", "is-available");
+          input.classList.add("is-unavailable");
+          input.setAttribute("aria-pressed", "false");
+          var stateLabel = input.querySelector("[data-slot-state]");
+          var stateBadge = input.querySelector(".badge");
+          if (stateLabel) stateLabel.remove();
+          if (stateBadge) stateBadge.remove();
+          setMessage(slotMessage, "That time has already started. Choose a later available time.", "warning");
+          return;
+        }
+        selectedSlots.set(String(input.value), { id: Number(input.value), start_time: timeText[0], end_time: timeText[1] });
+      } else selectedSlots.delete(String(input.value));
+      renderSelection();
+    });
     slotResults.addEventListener("click", function (event) {
       if (event.target.closest("[data-slot-retry]")) { loadSlots(); return; }
-      var button = event.target.closest("[data-select-slot]");
-      if (!button || !selectedCourt) return;
-      var slotId = button.dataset.selectSlot;
-      if (!/^\d+$/.test(slotId) || Number(slotId) < 1) {
-        setMessage(slotMessage, "Court Service returned an invalid slot ID.", "error");
+    });
+    continueButton.addEventListener("click", async function () {
+      if (!selectedCourt || selectedSlots.size === 0 || selectionInFlight) return;
+      var api = window.TV3;
+      var navigation = window.TV3Navigation;
+      if (!api || typeof api.request !== "function" || !navigation || typeof navigation.openBookingCheckout !== "function") {
+        setMessage(slotMessage, "Booking is temporarily unavailable. Please try again later.", "error");
         return;
       }
-      var bridge = window.TV3Navigation && window.TV3Navigation.startBookingForSlot;
-      if (typeof bridge !== "function") {
-        setMessage(slotMessage, "Booking checkout is temporarily unavailable. Please try again later.", "error");
+      var slotIds = Array.from(selectedSlots.keys()).map(Number);
+      var nowDate = todayVn();
+      var nowClock = nowVnClock();
+      var selectedPast = Array.from(selectedSlots.values()).some(function (slot) {
+        return dateInput.value < nowDate || (dateInput.value === nowDate && String(slot.start_time) + ":00" <= nowClock);
+      });
+      if (selectedPast) {
+        setMessage(slotMessage, "A selected time has already started. Refresh availability and choose future times.", "warning");
+        loadSlots();
         return;
       }
-      button.disabled = true;
-      var started = bridge(Number(slotId));
-      if (!started) {
-        button.disabled = false;
-        setMessage(slotMessage, "Could not open booking checkout. Please try again.", "error");
+      var operation = "create";
+      var identity = "new." + slotIds.slice().sort(function (a, b) { return a - b; }).join("-");
+      var storageKey = "tv3.booking." + operation + "." + identity;
+      if (selectionOperationIdentity !== identity) {
+        selectionOperationIdentity = identity;
+        selectionOperationKey = null;
+      }
+      selectionInFlight = true;
+      continueButton.disabled = true;
+      continueButton.textContent = "Creating booking...";
+      setMessage(slotMessage, "Creating one booking for the selected times...");
+      try {
+        if (!selectionOperationKey) {
+          try { selectionOperationKey = sessionStorage.getItem(storageKey); } catch (_) { /* Use an in-memory key if storage is unavailable. */ }
+          if (!selectionOperationKey) selectionOperationKey = api.idempotencyKey();
+        }
+        var result = await api.request("booking", "/api/v1/bookings", {
+          method: "POST", headers: { "Idempotency-Key": selectionOperationKey }, body: JSON.stringify({ slot_ids: slotIds })
+        });
+        var returnedIds = Array.isArray(result && result.slots) ? result.slots.filter(function (slot) { return slot.status === "HELD"; }).map(function (slot) { return Number(slot.slot_id); }) : [];
+        if (!result || !Number.isInteger(Number(result.id)) || Number(result.id) < 1 || result.status !== "PENDING_PAYMENT" || result.hold_session_status !== "ACTIVE" || slotIds.some(function (id) { return returnedIds.indexOf(id) < 0; })) {
+          throw new Error("We could not confirm every selected time. Check your bookings before trying again.");
+        }
+        try { sessionStorage.removeItem(storageKey); } catch (_) { /* Best effort. */ }
+        selectionOperationKey = null;
+        selectionOperationIdentity = null;
+        if (!navigation.openBookingCheckout(result.id)) throw new Error("Booking was created, but checkout could not be opened. Use My Bookings to continue.");
+      } catch (error) {
+        if (selectionOperationKey) {
+          try { sessionStorage.setItem(storageKey, selectionOperationKey); } catch (_) { /* Keep the key in memory for retry. */ }
+        }
+        if (api && typeof api.showMessage === "function") api.showMessage(slotMessage, api.apiError(error), error.status === 503 ? "warning" : "danger");
+        else setMessage(slotMessage, error.message || "Booking could not be created.", "error");
+        selectionInFlight = false;
+        renderSelection();
+        continueButton.textContent = "Continue to checkout";
       }
     });
 
@@ -189,22 +372,18 @@
       return;
     }
     request("/api/v1/venues/" + encodeURIComponent(venueId) + "/courts").then(function (venue) {
-      if (!venue || !Array.isArray(venue.courts)) throw new Error("Court Service returned an unexpected venue response.");
+      if (!venue || !Array.isArray(venue.courts)) throw new Error("Venue details could not be loaded.");
       var courts = venue.courts.filter(function (court) { return court.status === "ACTIVE"; });
       document.getElementById("court-detail-title").textContent = venue.name;
       document.querySelector("[data-court-venue-address]").textContent = venue.address;
       list.innerHTML = courts.map(function (court) {
-        var media = (court.media || []).filter(function (item) { return item.media_type === "IMAGE"; });
-        var mediaUrl = media.length ? (media.find(function (item) { return item.is_primary; }) || media[0]).media_url : "";
-        try {
-          var parsedMediaUrl = new URL(mediaUrl, window.location.origin);
-          if (parsedMediaUrl.protocol !== "https:" && parsedMediaUrl.protocol !== "http:") mediaUrl = "";
-        } catch (_) { mediaUrl = ""; }
-        var image = mediaUrl ? '<img class="img-fluid rounded mb-3" src="' + escape(mediaUrl) + '" alt="Court at ' + escape(venue.name) + '" loading="lazy">' : "";
+        var mediaUrl = safeImageUrl(court.media);
+        var image = mediaUrl ? '<img data-court-image class="img-fluid rounded mb-3 cb-court-photo" src="' + escape(mediaUrl) + '" alt="Court at ' + escape(venue.name) + '" loading="lazy">' : '<div class="cb-court-image-placeholder mb-3"><i class="bi bi-image" aria-hidden="true"></i><span>Court image unavailable</span></div>';
         return '<div class="col-md-6"><article class="cb-card h-100 p-3">' + image + '<div class="cb-eyebrow">' + escape(court.sport_name || "Court") + '</div><h3 class="h5 mt-2">' + escape(court.name) + '</h3><p class="text-secondary">' + money(court.price_per_hour) + ' per hour</p><button type="button" class="btn btn-success btn-sm" data-view-slots data-court="' + escape(JSON.stringify(court)) + '">View available times</button></article></div>';
       }).join("") || '<div class="col-12"><p class="alert alert-light">This venue has no active courts available for public booking.</p></div>';
       detailHost.hidden = false;
-      setMessage(message, "Choose an active court to see its schedule.");
+      setMessage(message, "Choose a court to view available times.");
+      bindImageFallbacks(list);
       if (initialCourtId) {
         var button = Array.from(list.querySelectorAll("[data-view-slots]")).find(function (item) { return String(JSON.parse(item.dataset.court).id) === initialCourtId; });
         if (button) button.click();

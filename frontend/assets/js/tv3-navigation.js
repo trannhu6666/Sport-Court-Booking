@@ -2,6 +2,7 @@
   "use strict";
 
   var SLOT_KEY = "tv3.selectedSlotId";
+  var SLOTS_KEY = "tv3.selectedSlotIds";
   var pathParts = location.pathname.split("/").filter(Boolean);
   var nested = pathParts.length > 1;
   var rootPrefix = nested ? "../" : "";
@@ -29,26 +30,72 @@
     catch (_) { return null; }
   }
 
+  function getSelectedSlotIds() {
+    try {
+      var value = sessionStorage.getItem(SLOTS_KEY);
+      if (value) {
+        var ids = JSON.parse(value);
+        return Array.isArray(ids) ? ids : [];
+      }
+      var legacy = getSelectedSlotId();
+      return legacy ? [Number(legacy)] : [];
+    } catch (_) { return []; }
+  }
+
   function clearSelectedSlot() {
-    try { sessionStorage.removeItem(SLOT_KEY); }
+    try {
+      sessionStorage.removeItem(SLOT_KEY);
+      sessionStorage.removeItem(SLOTS_KEY);
+      sessionStorage.removeItem("tv3.selectionMode");
+      sessionStorage.removeItem("tv3.selectionBookingId");
+    }
     catch (_) { /* Storage may be disabled by the browser. */ }
   }
 
   function startBookingForSlot(slotId) {
-    var normalized = String(slotId == null ? "" : slotId).trim();
-    if (!/^\d+$/.test(normalized) || Number(normalized) < 1) return false;
+    return startBookingForSlots([slotId], null);
+  }
+
+  function startBookingForSlots(slotIds, bookingId) {
+    if (!Array.isArray(slotIds) || !slotIds.length) return false;
+    var normalized = slotIds.map(function (slotId) { return String(slotId == null ? "" : slotId).trim(); });
+    if (normalized.some(function (id) { return !/^\d+$/.test(id) || Number(id) < 1; }) || new Set(normalized).size !== normalized.length) return false;
+    var existingBooking = bookingId == null ? "" : String(bookingId).trim();
+    if (existingBooking && (!/^\d+$/.test(existingBooking) || Number(existingBooking) < 1)) return false;
     try {
-      sessionStorage.setItem(SLOT_KEY, normalized);
-      location.href = customerPrefix + "booking-payment.html";
+      sessionStorage.setItem("tv3.checkoutReturnUrl", location.pathname + location.search);
+      sessionStorage.setItem(SLOTS_KEY, JSON.stringify(normalized.map(Number)));
+      if (normalized.length === 1) sessionStorage.setItem(SLOT_KEY, normalized[0]);
+      else sessionStorage.removeItem(SLOT_KEY);
+      sessionStorage.setItem("tv3.selectionMode", existingBooking ? "add" : "create");
+      sessionStorage.setItem("tv3.selectionBookingId", existingBooking);
+      var destination = customerPrefix + "booking-payment.html";
+      if (existingBooking) destination += "?booking_id=" + encodeURIComponent(existingBooking);
+      location.href = destination;
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  function openBookingCheckout(bookingId) {
+    var normalized = String(bookingId == null ? "" : bookingId).trim();
+    if (!/^\d+$/.test(normalized) || Number(normalized) < 1) return false;
+    clearSelectedSlot();
+    try { sessionStorage.setItem("tv3.checkoutReturnUrl", location.pathname + location.search); } catch (_) { /* Referrer remains a fallback. */ }
+    location.href = customerPrefix + "booking-payment.html?booking_id=" + encodeURIComponent(normalized);
+    return true;
+  }
+
   window.TV3Navigation = {
     startBookingForSlot: startBookingForSlot,
+    startBookingForSlots: startBookingForSlots,
+    openBookingCheckout: openBookingCheckout,
     getSelectedSlotId: getSelectedSlotId,
+    getSelectedSlotIds: getSelectedSlotIds,
+    getSelectionMode: function () { try { return sessionStorage.getItem("tv3.selectionMode") || ""; } catch (_) { return ""; } },
+    getSelectionBookingId: function () { try { return sessionStorage.getItem("tv3.selectionBookingId") || ""; } catch (_) { return ""; } },
+    getCheckoutReturnUrl: function () { try { return sessionStorage.getItem("tv3.checkoutReturnUrl") || ""; } catch (_) { return ""; } },
     clearSelectedSlot: clearSelectedSlot,
     authBridgeAvailable: authBridgeAvailable
   };

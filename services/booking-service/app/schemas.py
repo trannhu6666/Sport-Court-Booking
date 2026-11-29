@@ -50,9 +50,11 @@ class BookingRead(BaseModel):
     total_amount: Decimal
     status: str
     hold_expires_at: datetime
+    created_at: datetime
     paid_at: datetime | None = None
     confirmed_at: datetime | None = None
     cancelled_at: datetime | None = None
+    completed_at: datetime | None = None
     hold_session_id: str | None = None
     hold_session_status: str | None = None
     slots: list[BookingSlotRead] = Field(default_factory=list)

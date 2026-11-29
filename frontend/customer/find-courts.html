@@ -10,13 +10,11 @@
   <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
   <main class="cb-page cb-customer-subpage">
     <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="../customer.html">Home</a><span aria-hidden="true">/</span><span>Find courts</span></nav>
-    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Explore places to play</div><h1 class="cb-page-title">Find courts</h1><p class="cb-subtitle">Search real venues and courts from the Court Service.</p></div><span class="cb-integration-status"><i class="bi bi-cloud-check me-2"></i>Live Court API</span></div>
+    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Explore places to play</div><h1 class="cb-page-title">Find courts</h1><p class="cb-subtitle">Search venues and courts near you.</p></div></div>
     <section class="cb-card cb-discovery-card" aria-labelledby="court-search-title"><div class="cb-section-heading"><div><div class="cb-eyebrow">Court search</div><h2 id="court-search-title" class="h5 mb-0">Find a court that fits your game</h2></div></div>
       <form class="row g-3 mt-2" data-court-search-form>
-        <div class="col-lg-5"><label class="form-label" for="court-keyword">Venue or address</label><input class="form-control" id="court-keyword" name="keyword" type="search" maxlength="100" placeholder="Search by name or address"></div>
-        <div class="col-lg-3"><label class="form-label" for="court-location">Location</label><input class="form-control" id="court-location" name="location" type="search" maxlength="100" placeholder="City or area"></div>
-        <div class="col-lg-3"><label class="form-label" for="court-sport">Sport</label><select class="form-select" id="court-sport" name="sport_id"><option value="">All sports</option></select></div>
-        <div class="col-lg-1 d-flex align-items-end"><button class="btn btn-success w-100" type="submit">Search</button></div>
+        <div class="col-lg-8"><label class="form-label" for="court-keyword">Search venues and addresses</label><input class="form-control" id="court-keyword" name="keyword" type="search" maxlength="100" placeholder="Search by venue name or address"></div>
+        <div class="col-lg-4"><label class="form-label" for="court-sport">Sport</label><select class="form-select" id="court-sport" name="sport_id"><option value="">All sports</option></select></div>
       </form>
       <div class="mt-3" data-court-search-message role="status" aria-live="polite"></div>
       <div class="row g-3 mt-1" data-court-search-results aria-live="polite"></div>

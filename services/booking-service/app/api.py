@@ -6,7 +6,7 @@ from secrets import token_hex
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -411,8 +411,7 @@ def release_booking_slot(
         raise HTTPException(409, "Court selection changed while releasing the slot")
     _sync_session_snapshot(db, booking, snapshot)
     if not snapshot["held_slot_ids"]:
-        booking.status = "CANCELLED"
-        booking.cancelled_at = utcnow()
+        booking.status = "EXPIRED"
     db.commit()
     db.refresh(booking)
     return booking
@@ -426,7 +425,8 @@ def release_booking_selection(
     db: Session = Depends(get_db),
 ):
     booking = _customer_booking(db, booking_id, principal)
-    if booking.hold_session_id and booking.hold_session_status == "RELEASED" and booking.status == "CANCELLED":
+    if (booking.hold_session_id and booking.hold_session_status == "RELEASED"
+            and booking.status in {"CANCELLED", "EXPIRED"} and booking.paid_at is None):
         return booking
     if booking.hold_expires_at <= utcnow():
         _expire_if_needed(booking, db)
@@ -441,8 +441,7 @@ def release_booking_selection(
     if snapshot["status"] != "RELEASED" or snapshot["held_slot_ids"]:
         raise HTTPException(503, "Court has not released the complete HOLD session")
     _sync_session_snapshot(db, booking, snapshot)
-    booking.status = "CANCELLED"
-    booking.cancelled_at = utcnow()
+    booking.status = "EXPIRED"
     db.commit()
     db.refresh(booking)
     return booking
@@ -481,7 +480,15 @@ def claim_booking_checkout(
 def my_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
     if principal.role != "CUSTOMER":
         raise HTTPException(403, "Customers only")
-    bookings = list(db.scalars(select(Booking).where(Booking.customer_id == principal.user_id).order_by(Booking.created_at.desc()).offset(offset).limit(limit)))
+    abandoned_release = and_(
+        Booking.hold_session_status == "RELEASED",
+        Booking.paid_at.is_(None),
+        Booking.status.in_(("CANCELLED", "EXPIRED")),
+    )
+    bookings = list(db.scalars(
+        select(Booking).where(Booking.customer_id == principal.user_id, ~abandoned_release)
+        .order_by(Booking.created_at.desc()).offset(offset).limit(limit)
+    ))
     for booking in bookings:
         _expire_if_needed(booking, db)
         _complete_if_needed(booking, db)

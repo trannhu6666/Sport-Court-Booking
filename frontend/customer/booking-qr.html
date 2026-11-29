@@ -10,17 +10,18 @@
   <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
   <main class="cb-page cb-customer-subpage">
     <nav class="cb-breadcrumb" aria-label="Breadcrumb"><a href="my-bookings.html"><i class="bi bi-arrow-left me-1"></i>My bookings</a><span aria-hidden="true">/</span><span>Entry QR</span></nav>
-    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Your entry pass</div><h1 class="cb-page-title">Booking QR</h1><p class="cb-subtitle">Show this code to the venue Owner for check-in.</p></div><span class="cb-auth-state"><i class="bi bi-shield-lock me-1"></i>Keep your QR private</span></div>
+    <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Your entry pass</div><h1 class="cb-page-title">Booking QR</h1><p class="cb-subtitle">Show this code when you arrive.</p></div></div>
     <div id="page-message" class="mb-3" hidden aria-live="polite"></div>
     <div class="row justify-content-center"><div class="col-md-9 col-lg-7 col-xl-6">
       <section class="cb-card cb-qr-ticket p-3 p-md-4" aria-labelledby="qr-court">
         <div class="cb-ticket-heading"><div class="cb-brand"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</div><span class="cb-ticket-label"><i class="bi bi-ticket-perforated me-1"></i>Entry ticket</span></div>
         <hr class="cb-divider my-3">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-2"><div><h2 class="h4 mb-1" id="qr-court">Court information unavailable</h2><div class="cb-mono small text-secondary" id="qr-booking-code">--</div></div><span class="cb-status" id="qr-state"></span></div>
-        <div class="cb-ticket-time mt-3"><i class="bi bi-calendar-event"></i><span id="qr-time">--</span></div>
-        <div class="tv3-qr-frame my-4"><div id="qr-placeholder" class="cb-qr-placeholder"><span class="cb-qr-placeholder-icon"><i class="bi bi-qr-code"></i></span><strong>Your entry QR will appear here</strong><span>Available after your booking is confirmed.</span></div><div id="qr-result" hidden><div id="qr-code" class="d-flex justify-content-center"></div><div class="small text-secondary mt-3">Issued <span id="qr-issued"></span></div></div></div>
-        <button id="issue-qr" class="btn btn-primary cb-btn-primary w-100"><i class="bi bi-qr-code me-2"></i>Create or refresh QR</button>
-        <div class="cb-service-note mt-3"><i class="bi bi-shield-check"></i><div><strong>One-time check-in code</strong><p class="mb-0">Refreshing replaces the previous unused code. The token is kept in page memory only and is never saved in browser storage. Check-in is available from 30 minutes before start until before the booking ends.</p></div></div>
+        <div id="qr-state-note" class="cb-compact-notice mt-3" hidden></div>
+        <div class="cb-ticket-time mt-3"><i class="bi bi-calendar-event"></i><div id="qr-time" class="d-grid gap-1">--</div></div>
+        <div id="qr-loading" class="cb-empty py-4" role="status" hidden><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Preparing your entry QR…</div>
+        <div class="tv3-qr-frame my-4"><div id="qr-placeholder" class="cb-qr-placeholder"><span class="cb-qr-placeholder-icon"><i class="bi bi-qr-code"></i></span><strong>Your entry QR will appear here</strong><span>Available while your booking is confirmed and not checked in.</span></div><div id="qr-result" hidden><div id="qr-code" class="d-flex justify-content-center"></div><div class="small text-secondary mt-3">Issued <span id="qr-issued"></span></div></div></div>
+        <div id="qr-checkin-note" class="cb-compact-notice mt-3" hidden><i class="bi bi-info-circle" aria-hidden="true"></i><span>Check-in opens 30 minutes before your booking.</span></div>
       </section>
     </div></div>
   </main>

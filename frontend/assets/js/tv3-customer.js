@@ -4,24 +4,127 @@
   const params = new URLSearchParams(location.search);
   const page = document.body.dataset.page;
 
+  function customerStatusLabel(status) {
+    return ({
+      PENDING_PAYMENT: "Awaiting payment",
+      CONFIRMATION_PENDING: "Awaiting confirmation",
+      CONFIRMED: "Confirmed",
+      CHECKED_IN: "Checked in",
+      COMPLETED: "Completed",
+      CANCELLED: "Cancelled",
+      EXPIRED: "Expired",
+      SUCCESS: "Paid",
+      PENDING: "Processing",
+      FAILED: "Failed"
+    })[status] || String(status || "Unknown").replaceAll("_", " ");
+  }
+
+  function statusBadgeMarkup(status) {
+    const value = status || "UNKNOWN";
+    return `<span class="cb-status" data-status="${api.escape(value)}">${api.escape(customerStatusLabel(value))}</span>`;
+  }
+
   function renderStatus(element, status) {
     if (!element) return;
     const value = status || "UNKNOWN";
     element.classList.add("cb-status");
     element.dataset.status = value;
-    element.textContent = value.replaceAll("_", " ");
+    element.textContent = customerStatusLabel(value);
+  }
+
+  function slotDateTime(slot) {
+    const startValue = String(slot && slot.start_time || "");
+    const timestamp = api.timestamp(startValue);
+    const localDate = Number.isFinite(timestamp)
+      ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(timestamp))
+      : "Date unavailable";
+    const date = slot && slot.slot_date ? slot.slot_date : localDate;
+    return `${date} · ${slotTimeRange(slot)}`;
+  }
+
+  function slotTimeRange(slot) {
+    return `${slotClock(slot && slot.start_time)} – ${slotClock(slot && slot.end_time)}`;
+  }
+
+  function slotClock(value) {
+    const raw = String(value || "");
+    if (!raw.includes("T") && !raw.includes(" ")) return raw.slice(0, 5) || "--:--";
+    const timestamp = api.timestamp(raw);
+    if (!Number.isFinite(timestamp)) return "--:--";
+    return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(timestamp));
+  }
+
+  function dateTimeHcmc(value) {
+    const timestamp = api.timestamp(value);
+    return Number.isFinite(timestamp)
+      ? new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "medium", timeStyle: "short" }).format(new Date(timestamp))
+      : (value || "—");
+  }
+
+  function totalSlotMinutes(slots) {
+    return slots.reduce((sum, slot) => {
+      const duration = (api.timestamp(slot.end_time) - api.timestamp(slot.start_time)) / 60000;
+      return sum + (Number.isFinite(duration) && duration > 0 ? duration : 0);
+    }, 0);
+  }
+
+  function localNow() {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+    const values = {};
+    parts.forEach((part) => { if (part.type !== "literal") values[part.type] = part.value; });
+    return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}:${values.second}`;
+  }
+
+  function bookingStartLocal(booking) {
+    const first = Array.isArray(booking.slots) && booking.slots.length ? booking.slots[0] : booking;
+    const timestamp = api.timestamp(first.start_time);
+    if (!Number.isFinite(timestamp)) return "";
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(timestamp));
+    const values = {};
+    parts.forEach((part) => { if (part.type !== "literal") values[part.type] = part.value; });
+    const localDate = first.slot_date || `${values.year}-${values.month}-${values.day}`;
+    return `${localDate}T${values.hour}:${values.minute}:${values.second}`;
+  }
+
+  function bookingIsUpcoming(booking) {
+    const start = bookingStartLocal(booking);
+    return Boolean(start) && start > localNow();
+  }
+
+  const courtInfoCache = new Map();
+  function courtInfo(booking) {
+    const key = `${booking.venue_id}:${booking.court_id}`;
+    if (!booking.venue_id || !booking.court_id) return Promise.resolve(null);
+    if (!courtInfoCache.has(key)) {
+      courtInfoCache.set(key, api.request("court", `/api/v1/venues/${encodeURIComponent(booking.venue_id)}/courts`)
+        .then((venue) => ({ venue: venue.name, court: (venue.courts || []).find((item) => Number(item.id) === Number(booking.court_id))?.name || null }))
+        .catch(() => null));
+    }
+    return courtInfoCache.get(key);
+  }
+
+  function cancellationEligible(booking) {
+    const paidAt = api.timestamp(booking.paid_at);
+    return booking.status === "CONFIRMED" && Number.isFinite(paidAt) && Boolean(bookingStartLocal(booking)) &&
+      paidAt + 30 * 60 * 1000 >= Date.now() && bookingStartLocal(booking) > localNow();
+  }
+
+  function isAbandonedReleasedBooking(booking) {
+    return ["CANCELLED", "EXPIRED"].includes(booking.status) && booking.hold_session_id &&
+      booking.hold_session_status === "RELEASED" && !booking.paid_at;
   }
 
   function bookingCard(booking) {
-    const when = `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`;
-    return `<article class="cb-card p-3 h-100">
+    const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ start_time: booking.start_time, end_time: booking.end_time }];
+    const when = slots.map(slotDateTime).map(api.escape).join("<br>");
+    return `<article class="cb-card p-3 h-100" data-booking-card="${api.escape(booking.id)}">
       <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start">
-        <div><div class="cb-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1">${api.escape(booking.court_name || "Court information unavailable")}</h2><div class="text-secondary small">${api.escape(booking.venue_name || "")}</div></div>
-        ${api.statusBadge(booking.status)}
+        <div><div class="cb-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1" data-court-name>Court ${api.escape(booking.court_id)}</h2><div class="text-secondary small" data-venue-name>Venue ${api.escape(booking.venue_id)}</div></div>
+        ${statusBadgeMarkup(booking.status)}
       </div>
       <hr class="cb-divider my-3">
       <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i>${api.escape(when)}</div>
-      <div class="d-flex justify-content-between align-items-center mt-3"><strong>${api.money(booking.total_amount)}</strong><a class="btn btn-sm btn-outline-secondary" href="booking-detail.html?id=${encodeURIComponent(booking.id)}">View details <i class="bi bi-arrow-right ms-1"></i></a></div>
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3"><div><strong>${api.money(booking.total_amount)}</strong><div class="small text-secondary" data-payment-status>Loading payment status…</div></div><div class="d-flex gap-2"><a class="btn btn-sm btn-outline-secondary" href="booking-detail.html?id=${encodeURIComponent(booking.id)}">Details</a>${cancellationEligible(booking) ? `<button class="btn btn-sm btn-outline-danger" type="button" data-cancel-booking="${api.escape(booking.id)}">Cancel</button>` : ""}</div></div>
     </article>`;
   }
 
@@ -29,56 +132,114 @@
     const list = document.querySelector("#booking-list");
     const message = document.querySelector("#page-message");
     const filter = document.querySelector("#status-filter");
+    const timeFilter = document.querySelector("#time-filter");
     const search = document.querySelector("#booking-search");
     const more = document.querySelector("#load-more-bookings");
+    const retry = document.querySelector("#retry-booking-list");
+    retry?.addEventListener("click", history, { once: true });
     let records = [];
     let offset = 0;
     try {
       list.innerHTML = `<div class="col-12"><div class="cb-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading bookings…</div></div>`;
-      records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 100 })}`);
-      if (more) more.hidden = records.length < 100;
+      records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 50 })}`);
+      if (more) more.hidden = records.length < 50;
+      function hydrateCards() {
+        list.querySelectorAll("[data-booking-card]").forEach((card) => {
+          const booking = records.find((item) => String(item.id) === card.dataset.bookingCard);
+          if (!booking) return;
+          courtInfo(booking).then((info) => {
+            if (!info || !card.isConnected) return;
+            if (info.court) api.text(card.querySelector("[data-court-name]"), info.court);
+            if (info.venue) api.text(card.querySelector("[data-venue-name]"), info.venue);
+          });
+          api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(booking.id)}`).then((payment) => {
+            if (card.isConnected) api.text(card.querySelector("[data-payment-status]"), customerStatusLabel(payment.status));
+          }).catch((error) => {
+            if (card.isConnected) api.text(card.querySelector("[data-payment-status]"), error.status === 404 ? "No payment yet" : "Payment status unavailable");
+          });
+        });
+      }
       function render() {
         const term = (search.value || "").trim().toLowerCase();
         const selected = filter.value;
-        const visible = records.filter((booking) => (!selected || booking.status === selected) && (!term || `${booking.booking_code} ${booking.court_name || ""} ${booking.court_id}`.toLowerCase().includes(term)));
+        const period = timeFilter ? timeFilter.value : "";
+        const customerBookings = records.filter((booking) => !isAbandonedReleasedBooking(booking));
+        const visible = customerBookings.filter((booking) => (!selected || booking.status === selected) && (!period || (period === "upcoming" ? bookingIsUpcoming(booking) : !bookingIsUpcoming(booking))) && (!term || `${booking.booking_code} ${booking.court_name || ""} ${booking.court_id}`.toLowerCase().includes(term)));
         if (visible.length) {
           list.innerHTML = visible.map(bookingCard).join("");
-        } else if (!records.length) {
+          hydrateCards();
+        } else if (!customerBookings.length) {
           list.innerHTML = `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-plus"></i></div><strong>No bookings yet</strong><div class="small mt-1">When you book a court, it will appear here.</div><a class="btn btn-sm btn-outline-secondary mt-3" href="find-courts.html">Explore courts</a></div></div>`;
         } else {
           list.innerHTML = `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-x"></i></div><strong>No bookings found</strong><div class="small mt-1">Try changing your filters.</div></div></div>`;
         }
       }
       filter.addEventListener("change", render);
+      timeFilter?.addEventListener("change", render);
       search.addEventListener("input", render);
       more?.addEventListener("click", async () => {
         api.withBusy(more, true, "Loading…");
         try {
-          const nextOffset = offset + 100;
-          const next = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: nextOffset, limit: 100 })}`);
+          const nextOffset = offset + 50;
+          const next = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: nextOffset, limit: 50 })}`);
           offset = nextOffset;
           records = records.concat(next);
-          more.hidden = next.length < 100;
+          more.hidden = next.length < 50;
           render();
         } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
         finally { api.withBusy(more, false); }
+      });
+      list.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-cancel-booking]");
+        if (!button || button.disabled) return;
+        if (!window.confirm("Cancel this booking? Eligibility is checked by the service. No refund is issued.")) return;
+        api.withBusy(button, true, "Cancelling…");
+        try {
+          await api.request("booking", `/api/v1/bookings/${encodeURIComponent(button.dataset.cancelBooking)}/cancel`, { method: "POST" });
+          api.showMessage(message, "Booking cancelled. No refund was issued.", "success");
+          offset = 0;
+          records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 50 })}`);
+          more.hidden = records.length < 50;
+          render();
+        } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
+        finally { api.withBusy(button, false); }
       });
       render();
     } catch (error) {
       list.innerHTML = "";
       api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+      if (retry) retry.hidden = false;
     }
   }
 
   function setBookingDetails(booking) {
     api.text(document.querySelector("#booking-code"), booking.booking_code);
-    api.text(document.querySelector("#booking-court"), booking.court_name || "Court information unavailable");
+    api.text(document.querySelector("#booking-created-at"), booking.created_at ? dateTimeHcmc(booking.created_at) : "Unavailable");
+    const completionRow = document.querySelector("#completion-time-row");
+    const completedAt = document.querySelector("#booking-completed-at");
+    if (completionRow && completedAt) {
+      completionRow.hidden = !booking.completed_at;
+      api.text(completedAt, booking.completed_at ? dateTimeHcmc(booking.completed_at) : "");
+    }
+    api.text(document.querySelector("#booking-court"), booking.court_name || `Court ${booking.court_id}`);
     const venue = document.querySelector("#booking-venue");
-    api.text(venue, booking.venue_name || "");
-    if (venue) venue.hidden = !booking.venue_name;
-    api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
+    api.text(venue, booking.venue_name || `Venue ${booking.venue_id}`);
+    if (venue) venue.hidden = false;
+    courtInfo(booking).then((info) => {
+      if (!info) return;
+      if (info.court) api.text(document.querySelector("#booking-court"), info.court);
+      if (info.venue) api.text(venue, info.venue);
+    });
+    const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ slot_id: booking.slot_id, start_time: booking.start_time, end_time: booking.end_time, total_amount: booking.total_amount, status: booking.status }];
+    const slotList = document.querySelector("#booking-slot-list");
+    if (slotList) slotList.innerHTML = slots.map((slot) => `<article class="cb-detail-slot"><div><strong>${api.escape(slot.slot_date || slotDateTime(slot).split(" · ")[0])}</strong><div class="small text-secondary">${api.escape(slotTimeRange(slot))}</div></div><div class="text-end"><strong>${api.money(slot.total_amount)}</strong></div></article>`).join("");
+    const slotMinutes = totalSlotMinutes(slots);
+    const slotDuration = slotMinutes ? `${Math.floor(slotMinutes / 60)}h${slotMinutes % 60 ? ` ${slotMinutes % 60}m` : ""}` : "Duration unavailable";
+    api.text(document.querySelector("#booking-time"), `${slots.length} time${slots.length === 1 ? "" : "s"} · ${slotDuration}`);
     api.text(document.querySelector("#booking-amount"), api.money(booking.total_amount));
-    api.text(document.querySelector("#hold-expiry"), api.dateTime(booking.hold_expires_at));
+    api.text(document.querySelector("#detail-hold-expiry"), dateTimeHcmc(booking.hold_expires_at));
+    const paymentDeadline = document.querySelector("#payment-deadline-row");
+    if (paymentDeadline) paymentDeadline.hidden = booking.status !== "PENDING_PAYMENT" || !booking.hold_expires_at;
     renderStatus(document.querySelector("#booking-status"), booking.status);
     const payLink = document.querySelector("#pay-link");
     if (payLink) payLink.href = `booking-payment.html?booking_id=${encodeURIComponent(booking.id)}`;
@@ -87,8 +248,7 @@
     if (qrLink) qrLink.href = `booking-qr.html?id=${encodeURIComponent(booking.id)}`;
     if (qrLink) qrLink.hidden = booking.status !== "CONFIRMED";
     const cancel = document.querySelector("#cancel-booking");
-    const cancelWindowOpen = booking.paid_at && api.timestamp(booking.paid_at) + 30 * 60 * 1000 >= Date.now() && api.timestamp(booking.start_time) > Date.now();
-    if (cancel) cancel.hidden = booking.status !== "CONFIRMED" || !cancelWindowOpen;
+    if (cancel) cancel.hidden = !cancellationEligible(booking);
     const successLink = document.querySelector("#checkin-success-link");
     if (booking.status === "CHECKED_IN" && !successLink && cancel) {
       const link = document.createElement("a");
@@ -99,12 +259,14 @@
       cancel.before(link);
     }
     api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(booking.id)}`).then((payment) => {
-      api.text(document.querySelector("#payment-status"), `${payment.status} · ${payment.method} · ${api.money(payment.amount)}`);
+      const paymentLabel = { SUCCESS: "Paid", PENDING: "Processing", FAILED: "Failed" }[payment.status] || "Payment status unavailable";
+      api.text(document.querySelector("#payment-status"), `${paymentLabel} · ${payment.method} · ${api.money(payment.amount)}`);
     }).catch((error) => {
       api.text(document.querySelector("#payment-status"), error.status === 404 ? "No payment created" : "Payment status unavailable");
       if (error.status === 401 || error.status === 403) api.showMessage(document.querySelector("#page-message"), api.apiError(error), "danger");
     });
-    if (booking.status === "CHECKED_IN") document.querySelector("#checked-in-note").hidden = false;
+    const checkedInNote = document.querySelector("#checked-in-note");
+    if (checkedInNote) checkedInNote.hidden = booking.status !== "CHECKED_IN";
   }
 
   async function detail() {
@@ -164,14 +326,26 @@
     const returnedFromVnpay = params.get("vnpay_return") === "1" || params.has("vnp_ResponseCode") || params.has("vnp_TransactionStatus");
     let payment = null;
     let bookingStatus = null;
+    let currentBooking = null;
     let initiationKey = null;
     let mockAttemptKey = null;
     let vnpayAttemptKey = null;
+    let claimKey = null;
+    let createBookingKey = null;
+    let releaseAllKey = null;
+    let releasePromise = null;
+    let navigationPending = false;
     let timer;
+    let successQrIssued = false;
     const bookingPanel = document.querySelector("#booking-summary");
-    const slotInput = document.querySelector("#slot-id");
-    if (slotInput) slotInput.value = params.get("slot_id") || window.TV3Navigation?.getSelectedSlotId() || "";
+    const selectedSlotReview = document.querySelector("#selected-slot-review");
+    const checkoutSlotList = document.querySelector("#checkout-slot-list");
+    const checkoutBackButton = document.querySelector("#checkout-back");
+    const handoffSlots = window.TV3Navigation?.getSelectedSlotIds?.() || (window.TV3Navigation?.getSelectedSlotId?.() ? [Number(window.TV3Navigation.getSelectedSlotId())] : []);
+    const legacySlotParam = params.get("slot_id");
+    const selectedSlotIds = handoffSlots.length ? handoffSlots : (legacySlotParam && /^\d+$/.test(legacySlotParam) ? [Number(legacySlotParam)] : []);
     const slotForm = document.querySelector("#slot-form");
+    const submitSelectionButton = slotForm.querySelector("button[type=submit]");
     const paymentOptionsPanel = document.querySelector("#payment-options-panel");
     const courtSelectionNotice = document.querySelector("#court-selection-notice");
     const method = document.querySelector("#payment-method");
@@ -182,6 +356,173 @@
     let paymentStartInFlight = false;
     let mockSubmissionInFlight = false;
     let vnpayRetryInFlight = false;
+    let bookingDisplayReady = false;
+    payButton.disabled = true;
+
+    async function loadCheckoutCourtInfo(booking) {
+      const venueId = Number(booking.venue_id);
+      const courtId = Number(booking.court_id);
+      if (!Number.isInteger(venueId) || venueId < 1 || !Number.isInteger(courtId) || courtId < 1) {
+        throw new Error("Booking is missing its venue or court reference. Payment is unavailable until the booking can be verified.");
+      }
+      const venue = await api.request("court", `/api/v1/venues/${encodeURIComponent(venueId)}/courts`);
+      const court = Array.isArray(venue && venue.courts)
+        ? venue.courts.find((item) => Number(item.id) === courtId && Number(item.venue_id) === venueId)
+        : null;
+      if (Number(venue && venue.id) !== venueId || !venue.name || !court || !court.name) {
+        throw new Error("Court details could not be verified. Payment is unavailable; please retry loading.");
+      }
+      return { venue: venue.name, court: court.name };
+    }
+
+    function checkoutReturnTarget() {
+      const candidates = [document.referrer, window.TV3Navigation?.getCheckoutReturnUrl?.()];
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        try {
+          const target = new URL(candidate, location.href);
+          if (target.origin !== location.origin || !/\/(court-detail|my-bookings|booking-detail|find-courts)\.html$/.test(target.pathname)) continue;
+          return target.pathname + target.search + target.hash;
+        } catch (_) { /* Ignore invalid stored navigation context. */ }
+      }
+      return location.pathname.includes("/customer/") ? "../customer/find-courts.html" : "customer/find-courts.html";
+    }
+
+    const checkoutReturnUrl = checkoutReturnTarget();
+
+    function hasReleasableSelection() {
+      return Boolean(currentBooking && currentBooking.status === "PENDING_PAYMENT" &&
+        currentBooking.hold_session_status === "ACTIVE" && !paymentId && !payment);
+    }
+
+    async function releaseActiveSelection() {
+      if (!hasReleasableSelection()) return true;
+      if (releasePromise) return releasePromise;
+      const identity = String(bookingId || currentBooking.id);
+      releaseAllKey = operationKey("release-all", identity, releaseAllKey);
+      releasePromise = (async () => {
+        try {
+          const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(identity)}/release`, {
+            method: "POST", headers: { "Idempotency-Key": releaseAllKey }
+          });
+          if (result.status !== "CANCELLED" || result.hold_session_status !== "RELEASED") {
+            throw new Error("We couldn't confirm that your reservation was released. Please try again.");
+          }
+          clearOperationKey("release-all", identity);
+          releaseAllKey = null;
+          currentBooking = result;
+          bookingStatus = result.status;
+          clearInterval(timer);
+          renderStatus(document.querySelector("#booking-state"), result.status);
+          renderBookingSlots(result);
+          if (bookingPanel) bookingPanel.hidden = false;
+          if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
+          payButton.hidden = true;
+          method.disabled = true;
+          countdown.textContent = "Not required";
+          if (checkoutLoading) checkoutLoading.hidden = true;
+          api.showMessage(message, "Your reservation has been released.", "success");
+          return true;
+        } catch (error) {
+          try {
+            await loadBooking();
+            if (!hasReleasableSelection()) return true;
+          } catch (_) { /* Keep the release failure visible when state cannot be refreshed. */ }
+          const releaseMessage = error.status === 401 ? "Your session has expired. Please sign in again." : "We couldn't release your reservation. Please try again.";
+          api.showMessage(message, releaseMessage, error.status === 401 ? "warning" : "danger");
+          return false;
+        } finally {
+          releasePromise = null;
+        }
+      })();
+      return releasePromise;
+    }
+
+    async function prepareToLeave() {
+      if (navigationPending) return false;
+      navigationPending = true;
+      if (bookingId && !currentBooking) {
+        try { await loadBooking(); }
+        catch (error) {
+          api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+          navigationPending = false;
+          return false;
+        }
+      }
+      if (hasReleasableSelection() && !(await releaseActiveSelection())) {
+        navigationPending = false;
+        return false;
+      }
+      return true;
+    }
+
+    async function navigateAway(destination) {
+      if (await prepareToLeave()) location.assign(destination);
+    }
+
+    checkoutBackButton?.addEventListener("click", () => navigateAway(checkoutReturnUrl));
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest("a[href]");
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target === "_blank" || link.hasAttribute("download")) return;
+      const target = new URL(link.href, location.href);
+      if (target.href === location.href || (target.origin === location.origin && target.pathname === location.pathname && target.hash)) return;
+      if (!hasReleasableSelection()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      navigateAway(target.href);
+    }, true);
+
+    window.history.pushState({ tv3CheckoutGuard: true }, "", location.href);
+    window.addEventListener("popstate", async () => {
+      if (await prepareToLeave()) {
+        window.history.back();
+      } else {
+        window.history.pushState({ tv3CheckoutGuard: true }, "", location.href);
+      }
+    });
+    window.addEventListener("beforeunload", () => {
+      // Best effort only. The browser may terminate this request; Court expiry remains authoritative.
+      if (hasReleasableSelection()) releaseActiveSelection();
+    });
+
+    function operationKey(action, identity, current) {
+      if (current) return current;
+      const storageKey = `tv3.booking.${action}.${identity}`;
+      try {
+        const saved = sessionStorage.getItem(storageKey);
+        if (saved) return saved;
+        const created = api.idempotencyKey();
+        sessionStorage.setItem(storageKey, created);
+        return created;
+      } catch (_) { return api.idempotencyKey(); }
+    }
+
+    function clearOperationKey(action, identity) {
+      try { sessionStorage.removeItem(`tv3.booking.${action}.${identity}`); } catch (_) { /* Best effort. */ }
+    }
+
+    function renderBookingSlots(booking) {
+      if (!checkoutSlotList) return;
+      const rows = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{
+        slot_id: booking.slot_id, slot_date: null, start_time: booking.start_time, end_time: booking.end_time,
+        total_amount: booking.total_amount, status: booking.status
+      }];
+      if (!rows.length) {
+        checkoutSlotList.innerHTML = '<div class="small text-secondary">Time details are not available for this booking.</div>';
+        return;
+      }
+      checkoutSlotList.innerHTML = rows.map((slot) => {
+        const dateLabel = api.escape(slot.slot_date || slotDateTime(slot).split(" · ")[0]);
+        const minutes = (api.timestamp(slot.end_time) - api.timestamp(slot.start_time)) / 60000;
+        const duration = Number.isFinite(minutes) && minutes > 0
+          ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`
+          : "Duration unavailable";
+        const hourlyPrice = Number.isFinite(Number(slot.price_per_hour))
+          ? `${api.money(slot.price_per_hour)} / hour`
+          : "Unit price unavailable for this booking";
+        return `<article class="cb-detail-slot"><div><strong>${dateLabel}</strong><div class="small text-secondary">${api.escape(slotTimeRange(slot))} · ${api.escape(duration)}</div><div class="small text-secondary">${api.escape(hourlyPrice)}</div></div><div class="text-end"><strong>${api.money(slot.total_amount)}</strong></div></article>`;
+      }).join("");
+    }
 
     // VNPay redirects back with signed query parameters. They are a navigation
     // hint only; only Payment Service can report the durable payment outcome.
@@ -200,18 +541,40 @@
     async function loadBooking() {
       if (checkoutLoadingText) checkoutLoadingText.textContent = "Loading booking information…";
       if (checkoutLoading) checkoutLoading.hidden = false;
+      bookingDisplayReady = false;
+      payButton.disabled = true;
+      if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
+      if (!booking || Number(booking.id) !== Number(bookingId) || typeof booking.booking_code !== "string" ||
+          typeof booking.status !== "string" || booking.total_amount == null || booking.total_amount === "" ||
+          !Number.isFinite(Number(booking.total_amount)) || Number(booking.total_amount) < 0) {
+        throw new Error("Booking details were incomplete. Payment is unavailable until they can be verified.");
+      }
+      const responseSlots = Array.isArray(booking.slots) ? booking.slots : [];
+      if (responseSlots.some((slot) => !slot || slot.slot_id == null || !slot.start_time || !slot.end_time ||
+          slot.total_amount == null || slot.total_amount === "" || !Number.isFinite(Number(slot.total_amount)) ||
+          Number(slot.total_amount) < 0 || slot.price_per_hour == null || slot.price_per_hour === "" ||
+          !Number.isFinite(Number(slot.price_per_hour)) || Number(slot.price_per_hour) < 0)) {
+        throw new Error("One or more selected time details were incomplete. Payment is unavailable until they can be verified.");
+      }
+      const courtInfo = await loadCheckoutCourtInfo(booking);
+      currentBooking = booking;
       bookingStatus = booking.status;
       api.text(document.querySelector("#booking-code"), booking.booking_code);
-      api.text(document.querySelector("#court-name"), booking.court_name || "Court information unavailable");
+      api.text(document.querySelector("#court-name"), courtInfo.court);
       const venueName = document.querySelector("#venue-name");
-      api.text(venueName, booking.venue_name || "");
-      if (venueName) venueName.hidden = !booking.venue_name;
-      api.text(document.querySelector("#booking-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
+      api.text(venueName, courtInfo.venue);
+      if (venueName) venueName.hidden = false;
+      const bookedSlots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ start_time: booking.start_time, end_time: booking.end_time }];
+      const slotMinutes = totalSlotMinutes(bookedSlots);
+      api.text(document.querySelector("#booking-time"), `${bookedSlots.length} time${bookedSlots.length === 1 ? "" : "s"} · ${slotMinutes ? `${Math.floor(slotMinutes / 60)}h${slotMinutes % 60 ? ` ${slotMinutes % 60}m` : ""}` : "Duration unavailable"}`);
       api.text(document.querySelector("#booking-price"), api.money(booking.total_amount));
+      api.text(document.querySelector("#hold-expiry"), booking.hold_expires_at ? dateTimeHcmc(booking.hold_expires_at) : "Unavailable");
       renderStatus(document.querySelector("#booking-state"), booking.status);
+      renderBookingSlots(booking);
+      bookingDisplayReady = true;
       if (bookingPanel) bookingPanel.hidden = false;
-      if (paymentOptionsPanel) paymentOptionsPanel.hidden = false;
+      if (paymentOptionsPanel) paymentOptionsPanel.hidden = booking.status !== "PENDING_PAYMENT" && !paymentId;
       if (checkoutLoading) checkoutLoading.hidden = true;
       if (courtSelectionNotice) courtSelectionNotice.hidden = true;
       slotForm.hidden = true;
@@ -220,7 +583,8 @@
       const expiry = api.timestamp(booking.hold_expires_at);
       clearInterval(timer);
       if (booking.status !== "PENDING_PAYMENT") {
-        countdown.textContent = booking.status === "CONFIRMATION_PENDING" ? "Awaiting court" : "Not required";
+        countdown.textContent = booking.status === "CONFIRMATION_PENDING" ? "Awaiting confirmation" : "Not required";
+        if (booking.status === "EXPIRED") api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
         return;
       }
       if (!Number.isFinite(expiry)) {
@@ -228,14 +592,19 @@
         return;
       }
       if (expiry <= Date.now()) {
-        countdown.textContent = "Hold expired";
+        countdown.textContent = "Time expired";
+        payButton.disabled = true;
+        payButton.hidden = true;
+        method.disabled = true;
+        api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
         return;
       }
+      payButton.disabled = !bookingDisplayReady || !["ACTIVE", "CHECKOUT"].includes(booking.hold_session_status);
       timer = setInterval(async () => {
         const remaining = expiry - Date.now();
         if (remaining <= 0) {
           clearInterval(timer);
-          countdown.textContent = "Hold expired";
+          countdown.textContent = "Time expired";
           try { await loadBooking(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
           return;
         }
@@ -245,23 +614,34 @@
       }, 1000);
     }
 
+    if (selectedSlotReview && selectedSlotIds.length) {
+      selectedSlotReview.textContent = `${selectedSlotIds.length} selected time(s). Availability and final pricing are verified when the booking is created.`;
+      submitSelectionButton.textContent = "Create booking";
+      if (!bookingId) slotForm.hidden = false;
+    }
+
     slotForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!slotInput.value) {
-        api.showMessage(message, "Choose an available time from Court Service before creating a booking.", "warning");
+      const validIds = selectedSlotIds.filter((id) => Number.isInteger(Number(id)) && Number(id) > 0);
+      if (!validIds.length) {
+        api.showMessage(message, "Choose one or more available times before creating a booking.", "warning");
         return;
       }
       const button = slotForm.querySelector("button[type=submit]");
-      api.withBusy(button, true, "Holding your slot…");
+      api.withBusy(button, true, "Creating your booking...");
       try {
-        const result = await api.request("booking", "/api/v1/bookings", { method: "POST", body: JSON.stringify({ slot_id: Number(slotInput.value) }) });
+        const identity = validIds.slice().sort((a, b) => a - b).join("-");
+        createBookingKey = operationKey("create", identity, createBookingKey);
+        const result = await api.request("booking", "/api/v1/bookings", { method: "POST", headers: { "Idempotency-Key": createBookingKey }, body: JSON.stringify({ slot_ids: validIds }) });
+        clearOperationKey("create", identity);
+        createBookingKey = null;
         bookingId = String(result.id);
         window.TV3Navigation?.clearSelectedSlot();
         params.set("booking_id", bookingId);
         params.delete("slot_id");
         window.history.replaceState(null, "", `${location.pathname}?${params.toString()}`);
         await loadBooking();
-        api.showMessage(message, "Booking created.", "success");
+        api.showMessage(message, "Your selected times are ready for checkout.", "success");
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { api.withBusy(button, false); }
     });
@@ -285,28 +665,84 @@
       if (checkoutLoading) checkoutLoading.hidden = true;
       simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       payButton.hidden = true;
+      const successPanel = document.querySelector("#payment-success");
       if (payment.status === "SUCCESS") {
         try {
           const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
-          if (booking.status === "CONFIRMED") api.showMessage(message, "Payment succeeded and your court booking is confirmed.", "success");
-          else if (booking.status === "CHECKED_IN") api.showMessage(message, "Payment succeeded. Your booking has been checked in.", "success");
-          else if (booking.status === "CONFIRMATION_PENDING") api.showMessage(message, "Payment succeeded. Your booking is awaiting court confirmation.", "warning");
-          else api.showMessage(message, `Payment SUCCESS; booking status: ${booking.status}.`, "info");
+          if (successPanel) successPanel.hidden = false;
+          const detailLink = document.querySelector("#success-detail-link");
+          if (detailLink) detailLink.href = `booking-detail.html?id=${encodeURIComponent(booking.id)}`;
+          const successMessage = document.querySelector("#payment-success-message");
+          const successNotice = successMessage?.closest(".cb-compact-notice");
+          if (successNotice) {
+            successNotice.classList.remove("cb-compact-success", "cb-compact-info", "cb-compact-warning");
+            successNotice.classList.add(["CONFIRMED", "CHECKED_IN"].includes(booking.status) ? "cb-compact-success" :
+              booking.status === "CONFIRMATION_PENDING" ? "cb-compact-info" : "cb-compact-warning");
+          }
+          const successQr = document.querySelector("#success-qr");
+          if (booking.status !== "CONFIRMED" && successQr) {
+            successQr.hidden = true;
+            successQr.replaceChildren();
+            successQrIssued = false;
+          }
+          if (booking.status === "CONFIRMED") {
+            api.text(successMessage, "Payment successful. Your booking is confirmed.");
+            await issueSuccessQr(booking);
+          }
+          else if (booking.status === "CHECKED_IN") {
+            api.text(successMessage, "Payment received. This booking has already been checked in.");
+            api.text(document.querySelector("#success-qr-message"), "This entry code has already been used.");
+          }
+          else if (booking.status === "CONFIRMATION_PENDING") {
+            api.text(successMessage, "Payment received. We're confirming your booking.");
+            api.text(document.querySelector("#success-qr-message"), "Your entry code will be available after confirmation.");
+            if (retryCheckout) {
+              retryCheckout.textContent = "Refresh booking status";
+              retryCheckout.hidden = false;
+            }
+          }
+          else {
+            api.text(successMessage, `Booking status: ${customerStatusLabel(booking.status)}.`);
+            api.text(document.querySelector("#success-qr-message"), "No entry code is available for this booking status.");
+          }
           await loadBooking();
         } catch (error) {
           if (error.status === 401 || error.status === 403) api.showMessage(message, api.apiError(error), "danger");
           else api.showMessage(message, "Payment succeeded, but booking status is not yet available.", "warning");
         }
       } else if (payment.status === "FAILED") {
-        api.showMessage(message, "Payment failed. Booking status is checked separately.", "danger");
+        api.showMessage(message, "Payment failed. Your booking status has not changed.", "danger");
       } else if (payment.status === "PENDING") {
-        api.showMessage(message, "Payment is processing. The booking will update after the payment result is verified.", "info");
+        api.showMessage(message, "Payment is processing. Your booking will update when the result is confirmed.", "info");
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
         retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED" || bookingStatus !== "PENDING_PAYMENT";
         retryVnpay.textContent = "Retry VNPay Sandbox payment";
       }
+    }
+
+    async function issueSuccessQr(booking) {
+      const loading = document.querySelector("#success-qr-loading");
+      const target = document.querySelector("#success-qr");
+      const status = document.querySelector("#success-qr-message");
+      if (successQrIssued || !booking || booking.status !== "CONFIRMED") return;
+      successQrIssued = true;
+      if (!window.QRCode) {
+        api.text(status, "Your booking is confirmed, but the QR display library is unavailable. Open Booking details to try again.");
+        return;
+      }
+      if (loading) loading.hidden = false;
+      try {
+        const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(booking.id)}/qr`, { method: "POST" });
+        target.replaceChildren();
+        new QRCode(target, { text: result.qr_payload, width: 210, height: 210, correctLevel: QRCode.CorrectLevel.M });
+        target.hidden = false;
+        api.text(status, "Your entry code is ready.");
+      } catch (error) {
+        successQrIssued = false;
+        api.text(status, `Your booking is confirmed, but the entry QR could not be loaded. ${api.apiError(error)}`);
+      } finally { if (loading) loading.hidden = true; }
     }
 
     async function loadCheckout() {
@@ -349,8 +785,8 @@
         }
       } else if (checkoutLoading) {
         checkoutLoading.hidden = true;
-        slotForm.hidden = !slotInput.value;
-        courtSelectionNotice.hidden = Boolean(slotInput.value);
+        slotForm.hidden = selectedSlotIds.length === 0;
+        courtSelectionNotice.hidden = selectedSlotIds.length > 0;
         paymentOptionsPanel.hidden = true;
         payButton.hidden = true;
         method.disabled = true;
@@ -370,12 +806,23 @@
     }
 
     payButton.addEventListener("click", async () => {
-      if (paymentStartInFlight || payButton.disabled) return;
+      if (paymentStartInFlight || payButton.disabled || !bookingDisplayReady || !currentBooking) return;
       if (!bookingId) return api.showMessage(message, "Create a valid booking before starting payment.", "warning");
       paymentStartInFlight = true;
       api.withBusy(payButton, true, "Starting payment…");
       try {
         if (!paymentId) {
+          if (!claimKey) claimKey = operationKey("claim", bookingId, null);
+          const claimed = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}/claim-checkout`, {
+            method: "POST", headers: { "Idempotency-Key": claimKey }
+          });
+          if (claimed.status !== "PENDING_PAYMENT" || claimed.hold_session_status !== "CHECKOUT") {
+            throw new Error("Checkout could not be claimed for this booking. No payment was started.");
+          }
+          currentBooking = claimed;
+          bookingStatus = claimed.status;
+          renderStatus(document.querySelector("#booking-state"), claimed.status);
+          renderBookingSlots(claimed);
           initiationKey = initiationKey || api.idempotencyKey();
           const initiated = await api.request("payment", "/api/v1/payments", { method: "POST", headers: { "Idempotency-Key": initiationKey }, body: JSON.stringify({ booking_id: Number(bookingId), method: method.value }) });
           paymentId = String(initiated.payment.id);
@@ -408,7 +855,7 @@
         simulateButton.hidden = payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
         await loadPayment();
         if (result === "FAILED") {
-          api.showMessage(message, "Mock payment failed. You can retry while the booking hold is active.", "warning");
+          api.showMessage(message, "Payment failed. You can try again before your payment time expires.", "warning");
         }
       } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
       finally { mockSubmissionInFlight = false; api.withBusy(simulateButton, false); }
@@ -436,40 +883,69 @@
         if (retryCheckout) retryCheckout.hidden = false;
       } finally { api.withBusy(retryCheckout, false); }
     });
+
   }
 
   async function qrPage() {
     const message = document.querySelector("#page-message");
-    const button = document.querySelector("#issue-qr");
+    const loading = document.querySelector("#qr-loading");
     const id = params.get("id");
-    let booking;
     if (!id) return api.showMessage(message, "Booking ID is missing from the link.", "warning");
     try {
-      booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
+      const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}`);
       api.text(document.querySelector("#qr-booking-code"), booking.booking_code);
-      api.text(document.querySelector("#qr-court"), booking.court_name || "Court information unavailable");
-      api.text(document.querySelector("#qr-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
-      api.text(document.querySelector("#qr-state"), booking.status);
+      api.text(document.querySelector("#qr-court"), booking.court_name || `Court ${booking.court_id}`);
+      courtInfo(booking).then((info) => { if (info && info.court) api.text(document.querySelector("#qr-court"), info.court); });
+      const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ start_time: booking.start_time, end_time: booking.end_time }];
+      api.text(document.querySelector("#qr-time"), slots.map(slotDateTime).join("\n"));
+      renderStatus(document.querySelector("#qr-state"), booking.status);
+      const placeholder = document.querySelector("#qr-placeholder");
+      const checkinNote = document.querySelector("#qr-checkin-note");
+      const qrStateNote = document.querySelector("#qr-state-note");
+      const checkinStart = api.timestamp(booking.start_time) - 30 * 60 * 1000;
+      if (checkinNote && booking.status === "CONFIRMED" && Number.isFinite(checkinStart) && Date.now() < checkinStart) checkinNote.hidden = false;
       if (booking.status !== "CONFIRMED") {
-        button.disabled = true;
-        return api.showMessage(message, "QR codes are available only for confirmed bookings.", "warning");
+        const note = booking.status === "CHECKED_IN" ? "This entry code has already been used." :
+          ["COMPLETED", "EXPIRED"].includes(booking.status) ? "This booking has ended." : "An entry code is unavailable for this booking.";
+        if (checkinNote) checkinNote.hidden = true;
+        if (qrStateNote) {
+          qrStateNote.replaceChildren(document.createElement("i"), document.createTextNode(note));
+          qrStateNote.firstElementChild.className = booking.status === "CHECKED_IN" ? "bi bi-check-circle" : "bi bi-info-circle";
+          qrStateNote.firstElementChild.setAttribute("aria-hidden", "true");
+          qrStateNote.hidden = false;
+        }
+        placeholder.closest(".tv3-qr-frame").hidden = true;
+        return;
       }
-    } catch (error) { button.disabled = true; return api.showMessage(message, api.apiError(error), "danger"); }
-    button.addEventListener("click", async () => {
-      api.withBusy(button, true, "Creating QR code…");
-      try {
-        if (!window.QRCode) throw new Error("The QR library could not load. No new token was created.");
-        const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}/qr`, { method: "POST" });
-        const target = document.querySelector("#qr-code");
-        target.replaceChildren();
-        new QRCode(target, { text: result.qr_payload, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
-        document.querySelector("#qr-result").hidden = false;
-        document.querySelector("#qr-placeholder").hidden = true;
-        api.text(document.querySelector("#qr-issued"), api.dateTime(result.issued_at));
-        api.showMessage(message, "A new QR code is ready. Any previous code has been revoked.", "success");
-      } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
-      finally { api.withBusy(button, false); }
-    });
+      if (!window.QRCode) throw new Error("The QR display library is unavailable.");
+      if (loading) loading.hidden = false;
+      const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(id)}/qr`, { method: "POST" });
+      const target = document.querySelector("#qr-code");
+      target.replaceChildren();
+      new QRCode(target, { text: result.qr_payload, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+      document.querySelector("#qr-result").hidden = false;
+      placeholder.hidden = true;
+      api.text(document.querySelector("#qr-issued"), dateTimeHcmc(result.issued_at));
+      api.showMessage(message, "Your current entry QR is ready.", "success");
+    } catch (error) {
+      if (error.status === 409 && error.data?.detail === "A used booking QR cannot be reissued") {
+        const placeholder = document.querySelector("#qr-placeholder");
+        placeholder.closest(".tv3-qr-frame").hidden = true;
+        document.querySelector("#qr-result").hidden = true;
+        const qrStateNote = document.querySelector("#qr-state-note");
+        if (qrStateNote) {
+          qrStateNote.replaceChildren(document.createElement("i"), document.createTextNode("This entry code has already been used."));
+          qrStateNote.firstElementChild.className = "bi bi-check-circle";
+          qrStateNote.firstElementChild.setAttribute("aria-hidden", "true");
+          qrStateNote.hidden = false;
+        }
+        const checkinNote = document.querySelector("#qr-checkin-note");
+        if (checkinNote) checkinNote.hidden = true;
+        return;
+      }
+      api.showMessage(message, api.apiError(error), "danger");
+    }
+    finally { if (loading) loading.hidden = true; }
   }
 
   async function checkinSuccess() {
@@ -482,7 +958,8 @@
       document.querySelector("#verified-state").hidden = false;
       api.text(document.querySelector("#success-code"), booking.booking_code);
       api.text(document.querySelector("#success-court"), booking.court_name || "Court information unavailable");
-      api.text(document.querySelector("#success-time"), `${api.dateTime(booking.start_time)} – ${api.dateTime(booking.end_time)}`);
+      const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ slot_date: null, start_time: booking.start_time, end_time: booking.end_time }];
+      api.text(document.querySelector("#success-time"), slots.map(slotDateTime).join(" · "));
       api.showMessage(message, "Check-in verified by the booking service.", "success");
     } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
   }

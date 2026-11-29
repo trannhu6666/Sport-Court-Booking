@@ -230,12 +230,20 @@ def test_release_one_slot_preserves_other_slot_and_release_all_ends_booking(clie
         headers={"Idempotency-Key": "release-session"},
     )
     assert all_response.status_code == 200, all_response.text
-    assert all_response.json()["status"] == "CANCELLED"
+    assert all_response.json()["status"] == "EXPIRED"
+    assert all_response.json()["cancelled_at"] is None
     assert all(item["status"] == "RELEASED" for item in all_response.json()["slots"])
+    replay = api.post(
+        f"/api/v1/bookings/{created['id']}/release",
+        headers={"Idempotency-Key": "release-session"},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "EXPIRED"
+    assert api.get("/api/v1/bookings/me").json() == []
     with factory() as db:
         saved = db.get(Booking, created["id"])
         assert saved.hold_session_status == "RELEASED"
-        assert saved.total_amount == 0  # no selected slots remain in this cancelled selection
+        assert saved.total_amount == 0  # no selected slots remain in this abandoned selection
 
 
 def test_checkout_claim_locks_selection_and_payment_confirmation_covers_all_slots(client):
@@ -532,6 +540,8 @@ def test_checked_in_booking_completes_when_read_after_end(client, monkeypatch):
     response = api.get(f"/api/v1/bookings/{booking_id}")
     assert response.status_code == 200
     assert response.json()["status"] == "COMPLETED"
+    assert response.json()["completed_at"] == observed_at.isoformat()
+    assert response.json()["created_at"]
     with factory() as db:
         saved = db.get(Booking, booking_id)
         assert saved.status == "COMPLETED"

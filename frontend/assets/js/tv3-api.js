@@ -23,13 +23,26 @@
     try {
       response = await fetch(`${config.gatewayBasePath}${path}`, Object.assign({}, opts, { headers }));
     } catch (_) {
-      throw new Error(`We couldn't reach the ${service === "payment" ? "payment" : "booking"} service. Please try again later.`);
+      const serviceName = service === "payment" ? "payment" : service === "court" ? "court" : "booking";
+      throw new Error(`We couldn't reach the ${serviceName} service. Please try again later.`);
     }
     const contentType = response.headers.get("content-type") || "";
     const data = contentType.includes("application/json") ? await response.json() : null;
     if (!response.ok) {
-      const detail = data && data.detail ? String(data.detail) : `HTTP ${response.status}`;
-      const error = new Error(detail);
+      const detail = data && data.detail;
+      let message = `HTTP ${response.status}`;
+      if (typeof detail === "string" && detail.trim()) {
+        message = detail;
+      } else if (Array.isArray(detail)) {
+        const issues = detail.map((item) => {
+          if (!item || typeof item !== "object") return "";
+          const location = Array.isArray(item.loc) ? item.loc.filter((part) => part !== "body").join(" → ") : "";
+          const reason = typeof item.msg === "string" ? item.msg.replace(/^Value error,\s*/i, "") : "Invalid value";
+          return location ? `${location}: ${reason}` : reason;
+        }).filter(Boolean);
+        if (issues.length) message = `Please check the selected booking details: ${issues.join("; ")}.`;
+      }
+      const error = new Error(message);
       error.status = response.status;
       error.data = data;
       if (response.status === 401 && window.AUTH && typeof window.AUTH.clearSession === "function") {
@@ -82,8 +95,13 @@
 
   function showMessage(element, message, kind) {
     if (!element) return;
+    if (element._tv3MessageTimer) {
+      window.clearTimeout(element._tv3MessageTimer);
+      element._tv3MessageTimer = null;
+    }
     const authNotice = /sign in to view your bookings|sign in to continue|session has expired/i.test(String(message));
-    element.className = authNotice ? "cb-auth-notice mb-0" : `alert alert-${kind || "info"} mb-0`;
+    const toast = !authNotice && ["success", "info"].includes(kind || "info");
+    element.className = authNotice ? "cb-auth-notice mb-0" : `alert alert-${kind || "info"} mb-0${toast ? " cb-toast-message" : ""}`;
     if (authNotice) element.setAttribute("role", "status");
     else element.setAttribute("role", "alert");
     if (authNotice) {
@@ -110,10 +128,17 @@
       element.textContent = message;
     }
     element.hidden = false;
+    if (toast) element._tv3MessageTimer = window.setTimeout(() => hideMessage(element), 4500);
   }
 
   function hideMessage(element) {
-    if (element) element.hidden = true;
+    if (!element) return;
+    if (element._tv3MessageTimer) {
+      window.clearTimeout(element._tv3MessageTimer);
+      element._tv3MessageTimer = null;
+    }
+    element.hidden = true;
+    element.classList.remove("cb-toast-message");
   }
 
   function withBusy(button, busy, label) {
