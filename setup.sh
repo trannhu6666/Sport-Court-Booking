@@ -17,11 +17,14 @@ create_local_secret() {
 }
 
 replace_example_secret() {
-  local key="$1" value="$2" temp_file
-  temp_file="$(mktemp "${TMPDIR:-/tmp}/sport-court-env.XXXXXX")"
-  awk -v key="$key" -v value="$value" 'BEGIN { FS=OFS="=" } $1 == key && $0 ~ /^([^=]*)=replace-with-/ { print key, value; next } { print }' .env > "$temp_file"
-  cat "$temp_file" > .env
-  rm -f -- "$temp_file"
+  local key="$1" value="$2" temp_file line
+  temp_file="$(mktemp "$ROOT_DIR/.env.setup-seed.XXXXXX")"
+  chmod 600 "$temp_file"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == "$key=replace-with-"* ]]; then printf '%s=%s\n' "$key" "$value" >> "$temp_file"
+    else printf '%s\n' "$line" >> "$temp_file"; fi
+  done < .env
+  if mv -f -- "$temp_file" .env; then :; else rm -f -- "$temp_file"; fail 'Could not update the private local environment file.'; fi
 }
 
 ENV_CREATED=0
@@ -91,7 +94,8 @@ wait_healthy() {
     sleep 3
   done
   docker compose ps
-  fail 'One or more services did not become healthy within 5 minutes. Review logs; setup did not remove or reset volumes.'
+  printf 'ERROR: One or more services did not become healthy within 5 minutes. Review logs; setup did not remove or reset volumes.\n' >&2
+  return 1
 }
 
 wait_databases_healthy() {
@@ -112,7 +116,8 @@ wait_databases_healthy() {
     sleep 3
   done
   docker compose ps --all
-  fail 'One or more databases did not become healthy within 5 minutes.'
+  printf 'ERROR: One or more databases did not become healthy within 5 minutes.\n' >&2
+  return 1
 }
 
 wait_one_shot db-migrations
@@ -130,6 +135,7 @@ open_url() {
   local url="$1"
   if command -v open >/dev/null 2>&1; then open "$url" >/dev/null 2>&1 &
   elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
+  elif command -v cmd.exe >/dev/null 2>&1; then cmd.exe /c start "" "$url" >/dev/null 2>&1
   else printf 'Open this URL in your browser: %s\n' "$url"; fi
 }
 
@@ -145,29 +151,16 @@ Local demo accounts (development only; do not use in production):
 EOF
 }
 
-configure_integrations() {
-  if [[ -n "${VISUAL:-}" ]]; then
-    "$VISUAL" .env
-  elif [[ -n "${EDITOR:-}" ]]; then
-    "$EDITOR" .env
-  elif command -v nano >/dev/null 2>&1; then nano .env
-  elif command -v vi >/dev/null 2>&1; then vi .env
-  else
-    printf 'No text editor was found. Open .env manually; the file was not changed.\n'
-  fi
-  printf 'Optional integrations are disabled unless configured. After changing .env, recreate the relevant service with: docker compose up -d --no-deps <service>.\n'
-  printf 'A plain docker compose restart does not reload changed environment variables.\n'
-}
-
+show_demo_accounts
 while true; do
   printf '\n=== Sport Court Booking ===\n'
-  printf '1) Open Management UI\n2) Open Customer UI\n3) Open API documentation\n4) Open Mailpit\n5) Show demo accounts\n6) Check service health\n7) View service logs\n8) Restart application services\n9) Stop services (keep volumes)\n10) Start services\nI) Configure optional integrations\nQ) Exit without stopping services\n'
+  printf '1) Open Management UI\n2) Open Customer UI\n3) Open API documentation\n4) Open Mailpit\n5) Show demo accounts\n6) Check service health\n7) View service logs\n8) Restart application services\n9) Stop services (keep volumes)\n10) Start services\n11) Configure real Gmail\n12) Configure Google Login\n13) Configure VNPay Sandbox\n14) Configure Cloudinary\n15) Enable/Disable Demo Check-in Mode\n16) Restore local Mailpit email\nQ) Exit without stopping services\n'
   read -r -p 'Select an option: ' option
   case "$option" in
     1|m|M)
       port="$(port_for nginx-gateway 8080 8080)"; open_url "http://localhost:${port}/management/index.html" ;;
     2|c|C)
-      port="$(port_for nginx-gateway 8080 8080)"; open_url "http://localhost:${port}/customer/customer.html" ;;
+      port="$(port_for nginx-gateway 8080 8080)"; open_url "http://localhost:${port}/customer/sign-in.html" ;;
     3|d|D)
       for entry in 'auth-service 8001' 'court-service 8002' 'booking-service 8003' 'payment-service 8004'; do
         read -r service container_port <<< "$entry"
@@ -183,8 +176,8 @@ while true; do
       case "$service" in auth-service|court-service|booking-service|payment-service|nginx-gateway|mailpit|auth-db|court-db|booking-db|payment-db|db-migrations|demo-seed) docker compose logs --tail 100 "$service" ;; *) printf 'Unknown service.\n' ;; esac ;;
     8|r|R)
       if docker compose restart auth-service court-service booking-service payment-service nginx-gateway mailpit; then
-        wait_healthy
-        printf 'Application services restarted and healthy.\n'
+        if wait_healthy; then printf 'Application services restarted and healthy.\n'
+        else printf 'ERROR: Restart command succeeded, but one or more services are unhealthy.\n' >&2; fi
       else
         printf 'ERROR: Application service restart failed; check service status and logs.\n' >&2
       fi ;;
@@ -198,17 +191,25 @@ while true; do
       fi ;;
     10)
       if docker compose start auth-db court-db booking-db payment-db mailpit; then
-        wait_databases_healthy
-        if docker compose start auth-service court-service booking-service payment-service nginx-gateway; then
-          wait_healthy
-          printf 'Services started and healthy; migrations and seed were not rerun.\n'
+        if wait_databases_healthy; then
+          if docker compose start auth-service court-service booking-service payment-service nginx-gateway; then
+            if wait_healthy; then printf 'Services started and healthy; Compose also ran the configured migration and seed dependencies.\n'
+            else printf 'ERROR: Services started, but one or more are unhealthy.\n' >&2; fi
+          else
+            printf 'ERROR: Application service start failed; check service status and logs.\n' >&2
+          fi
         else
-          printf 'ERROR: Application service start failed; check service status and logs.\n' >&2
+          printf 'ERROR: Databases did not become healthy; application services were not started.\n' >&2
         fi
       else
         printf 'ERROR: Database start failed; check service status and logs.\n' >&2
       fi ;;
-    i|I) configure_integrations ;;
+    11) bash "$ROOT_DIR/scripts/setup-config.sh" gmail || printf 'Gmail configuration or service recreation did not complete.\n' >&2 ;;
+    12) bash "$ROOT_DIR/scripts/setup-config.sh" google || printf 'Google configuration or service recreation did not complete.\n' >&2 ;;
+    13) bash "$ROOT_DIR/scripts/setup-config.sh" vnpay || printf 'VNPay configuration or service recreation did not complete.\n' >&2 ;;
+    14) bash "$ROOT_DIR/scripts/setup-config.sh" cloudinary || printf 'Cloudinary configuration or service recreation did not complete.\n' >&2 ;;
+    15) bash "$ROOT_DIR/scripts/setup-config.sh" checkin || printf 'Demo Check-in Mode configuration or service recreation did not complete.\n' >&2 ;;
+    16) bash "$ROOT_DIR/scripts/setup-config.sh" mailpit || printf 'Mailpit configuration or service recreation did not complete.\n' >&2 ;;
     q|Q)
       if running="$(docker compose ps --quiet)"; then
         if [[ -n "$running" ]]; then printf 'Exiting; one or more project services remain running.\n'

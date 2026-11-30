@@ -48,6 +48,13 @@ call :waittask demo-seed || exit /b 1
 
 call :waithealth || exit /b 1
 echo All configured services are healthy.
+echo Local demo accounts (development only):
+echo Admin: admin@courtbook.com / password123
+echo Owner 1: owner@courtbook.com / password123
+echo Owner 2: owner2@courtbook.com / password123
+echo Customer: customer@courtbook.com / password123
+echo Customer: customer2@courtbook.com / password123
+echo Customer: customer3@courtbook.com / password123
 call :menu
 exit /b 0
 
@@ -126,7 +133,12 @@ echo 7. View service logs
 echo 8. Restart application services
 echo 9. Stop services (keep volumes)
 echo 10. Start services
-echo I. Configure optional integrations
+echo 11. Configure real Gmail
+echo 12. Configure Google Login
+echo 13. Configure VNPay Sandbox
+echo 14. Configure Cloudinary
+echo 15. Enable/Disable Demo Check-in Mode
+echo 16. Restore local Mailpit email
 echo Q. Exit without stopping services
 set "OPTION="
 set /p "OPTION=Select an option: "
@@ -141,7 +153,12 @@ if /i "!OPTION!"=="7" goto logs
 if /i "!OPTION!"=="8" goto restart
 if /i "!OPTION!"=="9" goto stop
 if /i "!OPTION!"=="10" goto start
-if /i "!OPTION!"=="I" goto configure
+if "!OPTION!"=="11" (call :runconfig gmail& goto menu)
+if "!OPTION!"=="12" (call :runconfig google& goto menu)
+if "!OPTION!"=="13" (call :runconfig vnpay& goto menu)
+if "!OPTION!"=="14" (call :runconfig cloudinary& goto menu)
+if "!OPTION!"=="15" (call :runconfig checkin& goto menu)
+if "!OPTION!"=="16" (call :runconfig mailpit& goto menu)
 if /i "!OPTION!"=="Q" goto exit_menu
 echo Choose one of the listed options.
 pause
@@ -158,7 +175,7 @@ start "" "http://localhost:!PORT_VALUE!/management/index.html"
 goto menu
 :open_customer
 call :gateway_port nginx-gateway 8080 8080
-start "" "http://localhost:!PORT_VALUE!/customer/customer.html"
+start "" "http://localhost:!PORT_VALUE!/customer/sign-in.html"
 goto menu
 :open_docs
 call :gateway_port auth-service 8001 8001
@@ -224,7 +241,7 @@ docker compose start auth-service court-service booking-service payment-service 
 if errorlevel 1 (echo ERROR: Application service start failed. Check service status and logs.& pause& goto menu)
 call :waithealth
 if errorlevel 1 (pause& goto menu)
-echo Services started and healthy; migrations and seed were not rerun.
+echo Services started and healthy; Compose also ran the configured migration and seed dependencies.
 pause
 goto menu
 :exit_menu
@@ -234,9 +251,8 @@ set "RUNNING_SERVICES="
 for /f "delims=" %%C in ('docker compose ps --quiet 2^>nul') do set "RUNNING_SERVICES=1"
 if defined RUNNING_SERVICES (echo Exiting; one or more project services remain running.) else echo Exiting; no project services are currently running.
 exit /b 0
-:configure
-notepad .env
-echo Optional integrations are disabled unless configured. After changing .env, recreate the relevant service with: docker compose up -d --no-deps ^<service^>.
-echo A plain docker compose restart does not reload changed environment variables.
+:runconfig
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup-config.ps1" %~1
+if errorlevel 1 echo Configuration was not fully applied. Check the message above; secret values were not displayed.
 pause
-goto menu
+exit /b 0
