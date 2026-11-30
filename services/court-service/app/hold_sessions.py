@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.models import Court, HoldOperation, HoldSession, HoldSessionSlot, TimeSlot, Venue
+from app.models import Court, HoldOperation, HoldSession, HoldSessionSlot, SportCategory, TimeSlot, Venue
 
 logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -322,10 +322,13 @@ def _owner_matches(session: HoldSession, customer_id: int) -> None:
 def _court_and_venue(db: Session, slot: TimeSlot) -> tuple[Court, Venue]:
     court = db.get(Court, slot.court_id)
     venue = db.get(Venue, court.venue_id) if court else None
+    sport = db.get(SportCategory, court.sport_category_id) if court else None
     if court is None or venue is None:
         raise HTTPException(404, "Court or venue for slot was not found")
-    if court.status != "ACTIVE" or venue.status != "ACTIVE":
-        raise HTTPException(409, "Court or venue is not active")
+    if sport is None:
+        raise HTTPException(404, "Sport category for court was not found")
+    if court.status != "ACTIVE" or venue.status != "ACTIVE" or sport.status != "ACTIVE":
+        raise HTTPException(409, "Court, venue, or sport is not active")
     return court, venue
 
 

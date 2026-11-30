@@ -68,7 +68,12 @@ def search_venues(
     results: List[VenueOut] = []
 
     for venue in venues:
-        active_courts = [c for c in venue.courts if c.status == "ACTIVE"]
+        active_courts = [
+            c for c in venue.courts
+            if c.status == "ACTIVE"
+            and c.sport_category is not None
+            and c.sport_category.status == "ACTIVE"
+        ]
         if sport_id is not None:
             active_courts = [
                 c for c in active_courts if c.sport_category_id == sport_id
@@ -119,7 +124,13 @@ def get_venue_courts(venue_id: int, db: Session = Depends(get_db)):
         image_url=venue.image_url,
         created_at=venue.created_at,
         updated_at=venue.updated_at,
-        courts=[serialize_court(c) for c in venue.courts],
+        courts=[
+            serialize_court(c)
+            for c in venue.courts
+            if c.status == "ACTIVE"
+            and c.sport_category is not None
+            and c.sport_category.status == "ACTIVE"
+        ],
     )
 
 
@@ -132,6 +143,7 @@ def get_court_slots(
     court = (
         db.query(Court)
         .join(Venue, Court.venue_id == Venue.id)
+        .join(SportCategory, Court.sport_category_id == SportCategory.id)
         .filter(Court.id == court_id, Venue.status == "ACTIVE")
         .first()
     )
@@ -145,6 +157,12 @@ def get_court_slots(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Court is currently under maintenance",
+        )
+
+    if court.sport_category.status != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Court not found",
         )
 
     # Process expired session-owned holds as a unit before exposing availability.

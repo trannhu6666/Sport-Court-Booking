@@ -126,6 +126,44 @@ def test_create_session_holds_first_batch_and_sets_fixed_expiry(court_db, monkey
     assert court_db.get(TimeSlot, 102).status == "HOLD"
 
 
+def test_create_session_rejects_slot_when_its_sport_is_inactive(court_db, monkeypatch):
+    slot = future_slot(court_db, 101, 11)
+    court_db.get(SportCategory, slot.court.sport_category_id).status = "INACTIVE"
+    court_db.commit()
+
+    with pytest.raises(HTTPException) as error:
+        create_session(court_db, 8, [101], "inactive-sport-create")
+
+    assert error.value.status_code == 409
+    assert court_db.get(TimeSlot, 101).status == "AVAILABLE"
+    assert court_db.scalar(select(HoldSession)) is None
+
+
+def test_public_venue_court_listing_hides_inactive_sport(court_db):
+    from app.routers.public import get_venue_courts, search_venues
+
+    court_db.get(SportCategory, 1).status = "INACTIVE"
+    court_db.commit()
+
+    search_result = search_venues(keyword=None, location=None, sport_id=None, db=court_db)
+    detail_result = get_venue_courts(2, db=court_db)
+
+    assert search_result[0].courts == []
+    assert detail_result.courts == []
+
+
+def test_public_slot_listing_rejects_inactive_sport(court_db, monkeypatch):
+    future_slot(court_db, 101, 11)
+    court_db.get(SportCategory, 1).status = "INACTIVE"
+    court_db.commit()
+    monkeypatch.setattr("app.routers.public.expire_due_sessions", lambda _db: 0)
+
+    with pytest.raises(HTTPException) as error:
+        public.get_court_slots(3, date(2026, 11, 28), court_db)
+
+    assert error.value.status_code == 404
+
+
 @pytest.mark.parametrize("slot_ids", ([101, 101], [101, 999]))
 def test_create_session_rejects_duplicate_or_missing_slot_without_partial_hold(court_db, monkeypatch, slot_ids):
     future_slot(court_db, 101, 11)
