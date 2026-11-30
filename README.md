@@ -1,78 +1,110 @@
-# Sport-Court-Booking
+# Sport Court Booking
 
 ## Table of contents
 
-- [Project overview](#project-overview)
-- [System requirements](#system-requirements)
-- [Quick start](#quick-start)
-- [Environment configuration](#environment-configuration)
-- [Accessing the application](#accessing-the-application)
-- [Useful commands](#useful-commands)
-- [Project structure](#project-structure)
-- [Troubleshooting](#troubleshooting)
+1. [Project overview](#project-overview)
+2. [Features and roles](#features-and-roles)
+3. [Architecture](#architecture)
+4. [Technology](#technology)
+5. [Prerequisites](#prerequisites)
+6. [Quick start](#quick-start)
+7. [Setup menu](#setup-menu)
+8. [Demo accounts](#demo-accounts)
+9. [Application URLs](#application-urls)
+10. [External services](#external-services)
+11. [QR check-in and Demo Check-in Mode](#qr-check-in-and-demo-check-in-mode)
+12. [Services and ports](#services-and-ports)
+13. [Start, stop, and restart](#start-stop-and-restart)
+14. [Logs and troubleshooting](#logs-and-troubleshooting)
+15. [Project structure](#project-structure)
+16. [Testing](#testing)
+17. [Documentation](#documentation)
 
 ## Project overview
 
-Sport-Court-Booking is a local development system for discovering sports courts, booking time slots, taking payment, and managing venues. It uses four FastAPI services—Auth, Court, Booking, and Payment—with a separate MySQL database for each service. Nginx serves the shared Customer/Management web frontend and routes API requests. Mailpit captures development email locally.
+Sport Court Booking is a local development system for finding sports venues, reserving court time, processing payments, and managing court operations. One shared web frontend serves Customers, Owners, and Admins. Four FastAPI services own separate databases and communicate through HTTP APIs; Nginx serves the frontend and routes public API requests.
 
-## System requirements
+## Features and roles
 
-- Docker Desktop with the Linux container engine and Docker Compose v2.
-- Git to clone the repository.
-- Windows users can run `setup.bat`. Git Bash, Linux, and macOS users can run `setup.sh` with Bash.
-- Python and Node.js are only needed when running the optional service and frontend test suites locally.
+- **Customer:** register and sign in, browse venues/courts and availability, select multiple slots for one court/date, create a booking, pay through MOCK or configured VNPay, review bookings, cancel eligible bookings, and present a booking QR.
+- **Owner:** manage owned venues, courts, schedules and media; review bookings and revenue; create walk-in bookings; scan booking QRs; report issues and complete eligible checked-in bookings.
+- **Admin:** manage users and the shared sports/venue/court catalogue, and review system bookings, payments, check-ins, and reports supported by the APIs.
+
+The API remains authoritative for identity, ownership, availability, prices, payment state, and booking transitions. Implementation and limitations are described in the [system report](docs/Sport_Court_Booking_System_Report.md).
+
+## Architecture
+
+Components are Auth/User, Court, Booking, Payment, Nginx Gateway, and a shared HTML/CSS/vanilla-JavaScript frontend. Auth issues JWTs. Court owns sports, venues, courts, schedules, slots, and HOLD sessions. Booking owns booking lifecycle, check-in, and notification records. Payment owns payment attempts and payment notifications. Each service has its own MySQL database; cross-service IDs are logical references, not cross-database foreign keys.
+
+## Technology
+
+- Python 3, FastAPI, SQLAlchemy, and Pydantic.
+- MySQL 8.0, one database per service.
+- Nginx 1.27 Alpine API Gateway and static frontend host.
+- HTML, Bootstrap, CSS, and vanilla JavaScript.
+- Docker Compose, Mailpit, optional Google Identity Services, VNPay, and Cloudinary.
+
+## Prerequisites
+
+- Docker Desktop with its Linux engine and Docker Compose v2.
+- Git.
+- Windows: Command Prompt or PowerShell for `setup.bat`.
+- Linux/macOS: Bash, Docker Compose v2, and OpenSSL or Python 3 for first-run local secret generation.
+- Python and Node are needed only for running tests locally; service images install their own dependencies.
 
 ## Quick start
-
-Clone the repository and enter its directory:
 
 ```sh
 git clone <repository-url>
 cd Sport-Court-Booking
 ```
 
-Run one setup script:
+Run the setup script from any directory:
 
-- Windows Command Prompt: `setup.bat`
-- Git Bash, Linux, or macOS: `bash setup.sh`
+```bat
+setup.bat
+```
 
-The script creates `.env` from `.env.example` only when `.env` is absent, generates local values for required secrets, validates Docker/Compose, builds and starts the services, waits for migrations, seed, and health checks, then opens the management menu. An existing `.env` is preserved; correct missing or template settings and rerun Setup.
+```bash
+chmod +x setup.sh
+./setup.sh
+```
 
-The Setup menu can show service logs, restart application services, stop the project while retaining volumes, start the databases and application in dependency order, and exit without stopping services. The one-shot migration and seed jobs are excluded from Restart/Start and are not rerun by those menu actions.
+On first run, Setup copies `.env.example` to `.env`, generates private local secrets, builds and starts Compose services, waits for the migration and demo-seed jobs, waits for health checks, displays demo accounts, then opens the menu. Default operation uses Mailpit and supports MOCK payment without Gmail, Google, VNPay, or Cloudinary credentials. Cloudinary uploads and optional external sign-in/payment/email require their respective configuration.
 
-## Environment configuration
+Setup never overwrites an existing `.env`. If required values are missing from an existing file, it reports that and stops before Compose startup. Compose startup may create missing project resources and runs the configured migration/seed one-shot containers; it does not remove volumes.
 
-The sample file is `.env.example`. Setup creates a private `.env` from it on first run. Keep `.env` out of Git and do not share its contents.
+## Setup menu
 
-The required local settings cover:
+Both scripts offer the same actions:
 
-- MySQL database names, users, and passwords for Auth, Court, Booking, and Payment.
-- `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and the shared `INTERNAL_TOKEN`.
-- Host ports and the Auth JWT issuer/lifetime.
+| Option | Action |
+| --- | --- |
+| 1 | Open Management UI (sign-in appears when no session exists) |
+| 2 | Open Customer sign-in |
+| 3 | Open Auth, Court, Booking, and Payment API documentation |
+| 4 | Open Mailpit inbox |
+| 5 | Display demo accounts |
+| 6 | Show Compose service status |
+| 7 | View logs for an allowlisted service, including migration and seed jobs |
+| 8 | Restart application services and wait for health |
+| 9 | Stop this Compose project after confirmation, keeping named volumes |
+| 10 | Start databases/Mailpit, wait for database health, then start application services |
+| 11 | Configure real Gmail SMTP |
+| 12 | Configure Google Login Client ID or disable Google Login |
+| 13 | Configure VNPay Sandbox |
+| 14 | Configure Cloudinary |
+| 15 | Enable/disable Demo Check-in Mode |
+| 16 | Restore Mailpit as the email transport |
+| Q | Exit without stopping services |
 
-Optional integrations are disabled or use local defaults unless configured:
+Configuration prompts update only their corresponding `.env` keys and preserve unrelated lines. Secret inputs are hidden and are not printed. A configuration change offers to recreate only the consuming service with `--no-deps`; declining leaves the value saved but unapplied until that service is recreated. A normal container restart does not reload changed environment values.
 
-- Cloudinary: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
-- Google sign-in: `GOOGLE_CLIENT_ID`.
-- Gmail/SMTP: `BOOKING_SMTP_HOST`, `BOOKING_SMTP_PORT`, `BOOKING_SMTP_USERNAME`, `BOOKING_SMTP_APP_PASSWORD`, `BOOKING_SMTP_FROM`, `BOOKING_SMTP_STARTTLS`.
-- Demo check-in: `BOOKING_DEMO_CHECKIN_MODE` defaults to `false`. Set it to `true` only for a local presentation; it bypasses the QR time window only. Payment, confirmed state, QR validity, venue ownership, and one-time use checks remain enabled. Recreate `booking-service` after changing it.
-- VNPay sandbox: `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAYMENT_URL`, `VNPAY_RETURN_URL`, `VNPAY_IPN_URL`, `VNPAY_FRONTEND_RETURN_URL`.
-- Optional bootstrap administrator: `AUTH_SEED_ADMIN_EMAIL`, `AUTH_SEED_ADMIN_PASSWORD`, `AUTH_SEED_ADMIN_NAME`.
+To open Setup again later, run `setup.bat` on Windows or `chmod +x setup.sh && ./setup.sh` on Linux/macOS. Startup/health checks run before the menu; choosing Q does not stop services.
 
-Use URL-safe characters for database passwords because service connection URLs are assembled from Compose environment variables. Never commit real credentials or use demo credentials outside a disposable development environment.
+## Demo accounts
 
-After changing `.env`, recreate the affected service so Docker Compose applies the new environment, for example `docker compose up -d --no-deps payment-service`. A plain `docker compose restart` restarts the existing container without reloading changed environment variables.
-
-## Accessing the application
-
-With default ports, open:
-
-- Customer: <http://localhost:8080/customer/customer.html>
-- Owner/Admin Management: <http://localhost:8080/management/index.html>
-- Auth, Court, Booking, and Payment API docs: <http://localhost:8001/docs>, <http://localhost:8002/docs>, <http://localhost:8003/docs>, and <http://localhost:8004/docs>.
-- Local Mailpit inbox: <http://localhost:8025> (Booking sends development email to `mailpit:1025`).
-
-The demo seed synchronizes six local-only accounts. Each uses `password123`:
+The current demo seed defines six local development accounts. Each uses `password123`; Auth stores hashes, not plaintext.
 
 | Role | Email |
 | --- | --- |
@@ -83,42 +115,126 @@ The demo seed synchronizes six local-only accounts. Each uses `password123`:
 | Customer | `customer2@courtbook.com` |
 | Customer | `customer3@courtbook.com` |
 
-These credentials are for local development only. Auth stores password hashes, not plaintext passwords.
+Never use demo credentials in production.
 
-## Useful commands
+## Application URLs
 
-Run from the repository root:
+With default ports:
+
+- Customer sign-in: <http://localhost:8080/customer/sign-in.html>
+- Customer welcome: <http://localhost:8080/customer/welcome.html>
+- Owner/Admin Management: <http://localhost:8080/management/index.html>
+- Auth API docs: <http://localhost:8001/docs>
+- Court API docs: <http://localhost:8002/docs>
+- Booking API docs: <http://localhost:8003/docs>
+- Payment API docs: <http://localhost:8004/docs>
+- Mailpit inbox: <http://localhost:8025>
+
+Host ports can be changed in `.env`; the Setup menu reads published ports from Compose when opening pages.
+
+## External services
+
+| Integration | Default / purpose | Configuration and verification |
+| --- | --- | --- |
+| Mailpit | Local SMTP capture at `mailpit:1025`; no external email is sent. | Menu options 11/16 configure Booking SMTP. Inspect messages at `http://localhost:8025`. |
+| Real Gmail SMTP | Optional confirmation/notification email. | Create a Gmail App Password; never enter a normal account password. Configure address and App Password in option 11. Booking consumes `BOOKING_SMTP_*`. Option 16 restores Mailpit. |
+| Google Login | Optional browser Google Identity Services credential verified by Auth. | Create an OAuth Web Client, authorize the local JavaScript origin (normally `http://localhost:8080`), and set `GOOGLE_CLIENT_ID` in option 12. Current Auth uses a browser Client ID; no client secret or custom callback URL is read. |
+| VNPay Sandbox | Optional redirect payment provider; MOCK is available without it. | Obtain Sandbox merchant credentials and configure option 13. Return/IPN URLs must reach the public Gateway; local callbacks need a public HTTPS tunnel. Payment validates signed callbacks server-side; browser Return alone is not proof of payment. No real Sandbox transaction is claimed here. |
+| Cloudinary | Optional hosted Venue image/Court media storage. | Configure option 14 with credentials whose API key has upload/create permission. Court consumes `CLOUDINARY_*`. Earlier runtime validation found the configured account lacked create permission, so a permitted key is required for successful upload verification. |
+
+Blank optional settings keep their features unavailable rather than fabricating success. Keep credentials out of source code and reports.
+
+## QR check-in and Demo Check-in Mode
+
+After successful payment and Booking confirmation, a Customer can view a booking QR. An authorized Owner scans/submits the token. Booking checks payment and booking state, QR validity and one-time use, and verifies venue ownership.
+
+Normal mode enforces the configured QR check-in time window. `BOOKING_DEMO_CHECKIN_MODE=false` by default. Option 15 updates `.env` and offers to recreate Booking Service. Enabled mode bypasses only the time-window check; payment, required booking status, token validity, ownership, and one-time-use checks remain enabled. This is a Booking Service setting, not a per-booking/user setting.
+
+## Services and ports
+
+| Service | Responsibility | Default host port |
+| --- | --- | ---: |
+| `nginx-gateway` | Static frontend and public API routing | 8080 |
+| `auth-service` | Login, registration, profiles, JWT, roles | 8001 |
+| `court-service` | Sports, venues, courts, schedules, slots, HOLD, media | 8002 |
+| `booking-service` | Booking lifecycle, Customer/Owner operations, QR, notifications | 8003 |
+| `payment-service` | Payments, attempts, MOCK/VNPay, callbacks | 8004 |
+| `mailpit` | Local SMTP capture and inbox UI | 1025 / 8025 |
+| Four `*-db` services | Separate MySQL 8.0 databases, internal network only | — |
+
+## Start, stop, and restart
+
+From the repository root:
 
 ```sh
+docker compose up -d --build
 docker compose ps
-docker compose logs --tail 100 <service>
 docker compose restart auth-service court-service booking-service payment-service nginx-gateway mailpit
 docker compose stop
 ```
 
-`docker compose stop` and `docker compose down` retain named volumes. Do not add `-v` to routine stop commands; that removes the project's database and upload volumes. Setup runs the migration and seed one-shot services. To rerun only the demo seed after reviewing the target environment, use `docker compose run --rm demo-seed`; the seed is designed for sequential reruns and does not create Booking or Payment transactions.
+`docker compose stop` retains volumes. Do not use `docker compose down -v`; that deletes persistent project data. The Setup menu's Start action waits for databases and then starts application services; Compose may also run their configured migration and demo-seed dependencies. Migrations are version/checksum tracked, and demo seed is designed for sequential reruns. Start does not reset volumes or clear existing data.
 
-Backend tests are under `services/<service>/tests`. After installing that service's `requirements.txt`, run `python -m pytest tests -q` from its directory. Frontend tests use Node's built-in runner: `node --test frontend/tests/*.test.js`. These automated tests do not replace live Gateway or browser testing.
+## Logs and troubleshooting
+
+```sh
+docker compose ps
+docker compose logs --tail 100 booking-service
+docker compose logs --tail 100 db-migrations
+docker compose logs --tail 100 demo-seed
+```
+
+- **Docker unavailable:** start the engine and check `docker version` and `docker compose version`.
+- **Existing `.env` rejected:** Setup leaves it unchanged; fix the named setting privately and rerun.
+- **Unhealthy service:** inspect `docker compose ps` and the service logs. Setup does not remove data on failure.
+- **Migration error:** inspect schema and migration output before retrying. MySQL DDL may partially apply; do not blindly replay a failed migration.
+- **Cloudinary upload rejected:** verify the API key has upload/create permission and the Court service has the expected configuration.
+- **VNPay callback missing:** local callbacks need public HTTPS routing to the configured Gateway paths.
 
 ## Project structure
 
 ```text
-database/                  Per-service SQL, migrations, and demo seed
-docs/                      Integration guides and architecture diagrams
-frontend/                  Shared Customer and Management web application
-gateway/                   Nginx routing configuration
-services/auth-service/     Authentication, JWT, users, and roles
-services/court-service/    Venues, courts, schedules, slots, and HOLD sessions
-services/booking-service/  Booking lifecycle and notifications
+database/                  Per-service schema, migrations, and demo seed
+docs/                      System report, diagrams, and retained project evidence
+frontend/                  Shared Customer and Management application
+gateway/                   Nginx public routing
+services/auth-service/     Authentication, users, JWT, and roles
+services/court-service/    Sports, venues, courts, schedules, and HOLD
+services/booking-service/  Booking lifecycle, QR, check-in, and notifications
 services/payment-service/  Payment processing and callbacks
-docker-compose.yml         Local multi-service development environment
+scripts/                   Cross-platform setup configuration helpers
+docker-compose.yml         Local multi-service stack
 setup.bat, setup.sh        Windows and Bash setup menus
 ```
 
-## Troubleshooting
+## Testing
 
-- **Docker unavailable:** Start Docker Desktop, wait for the Linux engine, then verify `docker version` and `docker compose version` before rerunning Setup.
-- **Setup reports a missing or template setting:** Existing `.env` is preserved. Edit only the indicated setting, keep secrets private, and rerun the script.
-- **A service is unhealthy:** Check `docker compose ps` and `docker compose logs <service>`. Setup does not reset volumes when a service fails.
-- **A migration fails:** Read the migration runner output and inspect the affected database before attempting recovery. Do not blindly rerun a partially applied MySQL migration.
-- **Host port conflict:** Change the corresponding `*_HOST_PORT`, `GATEWAY_HOST_PORT`, or Mailpit host-port setting in `.env`, then rerun Setup.
+Backend tests (install each service's `requirements.txt` first):
+
+```sh
+python -m pytest services/auth-service/tests -q
+python -m pytest services/court-service/tests -q
+python -m pytest services/booking-service/tests -q
+python -m pytest services/payment-service/tests -q
+```
+
+Frontend and setup checks:
+
+```sh
+node --test frontend/tests/*.test.js
+node --check frontend/management/assets/js/app.js
+bash -n setup.sh
+bash -n scripts/setup-config.sh
+docker compose config --quiet
+git diff --check
+```
+
+Service tests primarily use isolated fixtures/mocks. They do not establish live provider or browser E2E success; see the system report for evidence and limitations.
+
+## Documentation
+
+- [Comprehensive system report](docs/Sport_Court_Booking_System_Report.md)
+- [API endpoints](docs/api-endpoints.md)
+- [Integration guides](docs/integration/README.md)
+- [Seed data guide](docs/setup/SEED_DATA.md)
+- [Frontend guide](docs/frontend-ui-guide.md)

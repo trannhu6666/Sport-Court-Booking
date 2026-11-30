@@ -1,0 +1,28 @@
+digraph OverallUseCase {
+  graph [rankdir=LR, label="Sport Court Booking — Overall Use Cases", labelloc=t, fontsize=18, fontname="Arial", nodesep=0.35, ranksep=0.8];
+  node [fontname="Arial", fontsize=10];
+  edge [fontname="Arial", fontsize=9];
+  Customer [shape=plaintext, label="Customer"];
+  Owner [shape=plaintext, label="Court Owner"];
+  Admin [shape=plaintext, label="Administrator"];
+  subgraph cluster_system { label="Sport Court Booking System"; color="#347451"; style=rounded;
+    signin [shape=ellipse, label="Register / Sign in / Manage profile"];
+    browse [shape=ellipse, label="Browse sports, venues, courts"];
+    availability [shape=ellipse, label="View availability and select slots"];
+    createbooking [shape=ellipse, label="Create and manage booking"];
+    payment [shape=ellipse, label="Pay (MOCK or VNPay)"];
+    history [shape=ellipse, label="View booking history / QR"];
+    cancel [shape=ellipse, label="Cancel eligible booking"];
+    managevenues [shape=ellipse, label="Manage owned venues and courts"];
+    schedules [shape=ellipse, label="Manage schedules and slots"];
+    ownerbookings [shape=ellipse, label="Review bookings / create walk-in"];
+    checkin [shape=ellipse, label="Scan QR / check in / complete"];
+    revenue [shape=ellipse, label="Review revenue and export reports"];
+    adminusers [shape=ellipse, label="Manage users and Owners"];
+    catalogue [shape=ellipse, label="Manage sports, venues, courts"];
+    oversight [shape=ellipse, label="Monitor bookings, payments, check-ins"];
+  }
+  Customer -> signin; Customer -> browse; Customer -> availability; Customer -> createbooking; Customer -> payment; Customer -> history; Customer -> cancel;
+  Owner -> signin; Owner -> managevenues; Owner -> schedules; Owner -> ownerbookings; Owner -> checkin; Owner -> revenue;
+  Admin -> signin; Admin -> adminusers; Admin -> catalogue; Admin -> oversight;
+}
