@@ -139,6 +139,19 @@ def test_create_session_rejects_slot_when_its_sport_is_inactive(court_db, monkey
     assert court_db.scalar(select(HoldSession)) is None
 
 
+def test_inactive_slot_cannot_be_held_for_a_new_booking(court_db, monkeypatch):
+    slot = future_slot(court_db, 101, 11)
+    slot.status = "INACTIVE"
+    court_db.commit()
+
+    with pytest.raises(HTTPException) as error:
+        create_session(court_db, 8, [101], "inactive-slot-create")
+
+    assert error.value.status_code == 409
+    assert court_db.get(TimeSlot, 101).status == "INACTIVE"
+    assert court_db.query(HoldSessionSlot).count() == 0
+
+
 def test_public_venue_court_listing_hides_inactive_sport(court_db):
     from app.routers.public import get_venue_courts, search_venues
 

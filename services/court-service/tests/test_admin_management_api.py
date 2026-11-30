@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.models import Court, CourtMedia, SportCategory, TimeSlot, Venue
+from app.models import Court, CourtMedia, HoldSession, HoldSessionSlot, SportCategory, TimeSlot, Venue
 from app.routers import admin, owner, public
 from app.security import get_current_user
 
@@ -308,6 +308,122 @@ def test_owner_can_edit_only_an_available_slot_in_their_venue(monkeypatch, tmp_p
             "slot_date": future_date.isoformat(), "start_time": "09:00:00", "end_time": "10:00:00"
         })
         assert foreign_response.status_code == 403
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_can_deactivate_and_reactivate_unheld_slot_without_deleting_history(monkeypatch, tmp_path):
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        future_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=1)
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.flush()
+            slot = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            db.add(slot)
+            db.flush()
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            session = HoldSession(id="released-history-session", customer_id=10, court_id=court.id, slot_date=future_date, status="RELEASED", created_at=now, expires_at=now, version=2)
+            db.add(session)
+            db.add(HoldSessionSlot(session_id=session.id, slot_id=slot.id, active_slot_id=None, state="RELEASED", court_id=court.id, venue_id=venue.id, slot_date=future_date, start_time=time(8), end_time=time(9), price_per_hour=100000, total_amount=100000, created_at=now, updated_at=now))
+            db.commit()
+            slot_id, court_id = slot.id, court.id
+
+        deactivated = client.patch(f"/api/v1/owner/slots/{slot_id}/status", json={"status": "INACTIVE"})
+        assert deactivated.status_code == 200, deactivated.text
+        assert deactivated.json()["status"] == "INACTIVE"
+        assert deactivated.json()["version"] == 2
+        with factory() as db:
+            history = db.get(HoldSessionSlot, ("released-history-session", slot_id))
+            assert history is not None
+            assert history.state == "RELEASED"
+            assert history.active_slot_id is None
+        listed = client.get(f"/api/v1/courts/{court_id}/slots", params={"date": future_date.isoformat()})
+        assert listed.status_code == 200
+        assert next(row for row in listed.json() if row["id"] == slot_id)["status"] == "INACTIVE"
+
+        reactivated = client.patch(f"/api/v1/owner/slots/{slot_id}/status", json={"status": "AVAILABLE"})
+        assert reactivated.status_code == 200, reactivated.text
+        assert reactivated.json()["status"] == "AVAILABLE"
+        assert reactivated.json()["version"] == 3
+        with factory() as db:
+            persisted = db.get(TimeSlot, slot_id)
+            assert persisted is not None
+            assert persisted.status == "AVAILABLE"
+            assert persisted.version == 3
+            history = db.get(HoldSessionSlot, ("released-history-session", slot_id))
+            assert history is not None
+            assert history.state == "RELEASED"
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_slot_status_change_enforces_owner_role_and_refuses_held_slots(monkeypatch, tmp_path):
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        future_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=1)
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.flush()
+            other_venue = Venue(owner_id=2, name="Other Venue", address="Address", status="ACTIVE")
+            db.add(other_venue)
+            db.flush()
+            other_court = Court(venue_id=other_venue.id, sport_category_id=1, name="Other Court", price_per_hour=100000, status="ACTIVE")
+            db.add(other_court)
+            db.flush()
+            held = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="HOLD", version=1)
+            confirmed = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(9), end_time=time(10), status="CONFIRMED", version=1)
+            foreign = TimeSlot(court_id=other_court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            db.add_all([held, confirmed, foreign])
+            db.commit()
+            held_id, confirmed_id, foreign_id = held.id, confirmed.id, foreign.id
+
+        assert client.patch(f"/api/v1/owner/slots/{held_id}/status", json={"status": "INACTIVE"}).status_code == 409
+        assert client.patch(f"/api/v1/owner/slots/{confirmed_id}/status", json={"status": "INACTIVE"}).status_code == 409
+        assert client.patch(f"/api/v1/owner/slots/{foreign_id}/status", json={"status": "INACTIVE"}).status_code == 403
+        with factory() as db:
+            assert db.get(TimeSlot, confirmed_id).status == "CONFIRMED"
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_admin_cannot_use_owner_slot_status_endpoint(monkeypatch, tmp_path):
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="ADMIN")
+    try:
+        future_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=1)
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.flush()
+            slot = TimeSlot(court_id=court.id, slot_date=future_date, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            db.add(slot)
+            db.commit()
+            slot_id = slot.id
+        response = client.patch(f"/api/v1/owner/slots/{slot_id}/status", json={"status": "INACTIVE"})
+        assert response.status_code == 403
     finally:
         client.close()
         engine.dispose()

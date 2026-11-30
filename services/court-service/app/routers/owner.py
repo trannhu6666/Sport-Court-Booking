@@ -25,6 +25,7 @@ from app.schemas import (
     ReviewReportIn,
     SlotBatchCreate,
     SlotOut,
+    SlotStatusUpdate,
     SlotUpdate,
     VenueCreate,
     VenueOut,
@@ -606,6 +607,59 @@ def update_available_slot(
     slot.slot_date = data.slot_date
     slot.start_time = data.start_time
     slot.end_time = data.end_time
+    slot.version += 1
+    db.commit()
+    db.refresh(slot)
+    return slot
+
+
+@router.patch("/slots/{slot_id}/status", response_model=SlotOut)
+def update_slot_status(
+    slot_id: int,
+    data: SlotStatusUpdate,
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    slot = db.query(TimeSlot).filter(TimeSlot.id == slot_id).with_for_update().first()
+    if slot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time slot not found")
+    court = get_owned_court(db, slot.court_id, user["user_id"])
+    db.query(Court).filter(Court.id == court.id).with_for_update().first()
+
+    active_membership = db.query(HoldSessionSlot).filter(
+        HoldSessionSlot.active_slot_id == slot.id
+    ).first()
+    if active_membership or slot.status not in {"AVAILABLE", "INACTIVE"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only unheld AVAILABLE or INACTIVE time slots can change status",
+        )
+
+    if data.status == slot.status:
+        return slot
+
+    if data.status == "INACTIVE" and slot.status != "AVAILABLE":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only AVAILABLE time slots can be deactivated")
+    if data.status == "AVAILABLE" and slot.status != "INACTIVE":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only INACTIVE time slots can be reactivated")
+
+    if data.status == "AVAILABLE":
+        now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+        if slot.slot_date < now_vn.date() or (
+            slot.slot_date == now_vn.date() and slot.start_time <= now_vn.time().replace(tzinfo=None)
+        ):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot reactivate a time slot in the past")
+        overlap = db.query(TimeSlot.id).filter(
+            TimeSlot.court_id == slot.court_id,
+            TimeSlot.slot_date == slot.slot_date,
+            TimeSlot.id != slot.id,
+            TimeSlot.start_time < slot.end_time,
+            TimeSlot.end_time > slot.start_time,
+        ).first()
+        if overlap:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An overlapping time slot already exists")
+
+    slot.status = data.status
     slot.version += 1
     db.commit()
     db.refresh(slot)

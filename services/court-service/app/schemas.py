@@ -115,6 +115,10 @@ class SlotUpdate(BaseModel):
     end_time: time
 
 
+class SlotStatusUpdate(BaseModel):
+    status: Literal["AVAILABLE", "INACTIVE"]
+
+
 class SlotOut(BaseModel):
     id: int
     court_id: int
