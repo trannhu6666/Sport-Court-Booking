@@ -240,7 +240,7 @@ Automated API/unit tests use isolated SQLite fixtures and mocks where configured
 
 | Test | Result | Scope and limits |
 | --- | --- | --- |
-| `node --test frontend/tests/*.test.js` | 38 passed, 0 failed | Frontend API/state/rendering and Setup menu contract tests; not browser E2E |
+| `node --test frontend/tests/*.test.js` | 39 passed, 0 failed | Frontend API/state/rendering and Setup menu contract tests; not browser E2E |
 | Auth: `python -m pytest tests -q -p no:cacheprovider --basetemp=<workspace-temp>` | 20 passed | Run from `services/auth-service`; temporary test-only dependencies; isolated tests, no live Auth DB |
 | Court: `python -m pytest tests -q -p no:cacheprovider --basetemp=<workspace-temp>` | 81 passed | Run from `services/court-service`; isolated fixtures/mocks; not MySQL concurrency |
 | Booking: `python -m pytest tests -q` | 154 passed | Run from `services/booking-service`; SQLite/mocks per suite |
