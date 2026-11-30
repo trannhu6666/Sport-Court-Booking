@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     smtp_app_password: str = ""
     smtp_from: str = ""
     smtp_starttls: bool = True
+    demo_checkin_mode: bool = False
     # Resolve the service-local .env independently of the process working directory.
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",

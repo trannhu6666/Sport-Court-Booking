@@ -55,6 +55,7 @@ Optional integrations are disabled or use local defaults unless configured:
 - Cloudinary: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
 - Google sign-in: `GOOGLE_CLIENT_ID`.
 - Gmail/SMTP: `BOOKING_SMTP_HOST`, `BOOKING_SMTP_PORT`, `BOOKING_SMTP_USERNAME`, `BOOKING_SMTP_APP_PASSWORD`, `BOOKING_SMTP_FROM`, `BOOKING_SMTP_STARTTLS`.
+- Demo check-in: `BOOKING_DEMO_CHECKIN_MODE` defaults to `false`. Set it to `true` only for a local presentation; it bypasses the QR time window only. Payment, confirmed state, QR validity, venue ownership, and one-time use checks remain enabled. Recreate `booking-service` after changing it.
 - VNPay sandbox: `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAYMENT_URL`, `VNPAY_RETURN_URL`, `VNPAY_IPN_URL`, `VNPAY_FRONTEND_RETURN_URL`.
 - Optional bootstrap administrator: `AUTH_SEED_ADMIN_EMAIL`, `AUTH_SEED_ADMIN_PASSWORD`, `AUTH_SEED_ADMIN_NAME`.
 

@@ -219,6 +219,18 @@ def _record_checkin(db: Session, owner_id: int, booking_id: int | None, result: 
     db.commit()
 
 
+def _first_reserved_slot_window(booking: Booking) -> tuple[datetime, datetime]:
+    reserved_slots = sorted(
+        (slot for slot in booking.slots if slot.status == "CONFIRMED"),
+        key=lambda slot: (slot.start_time, slot.slot_id),
+    )
+    if reserved_slots:
+        return reserved_slots[0].start_time, reserved_slots[0].end_time
+    # Legacy single-slot bookings predate booking_slots and keep UTC-naive values
+    # directly on the Booking row.
+    return booking.start_time, booking.end_time
+
+
 @router.post("/api/v1/bookings", response_model=BookingRead, status_code=201, tags=["bookings"])
 def create_booking(
     payload: BookingCreate,
@@ -866,8 +878,8 @@ def issue_booking_qr(booking_id: int, principal: Principal = Depends(current_pri
         raise HTTPException(404, "Booking not found")
     if booking.customer_id != principal.user_id:
         raise HTTPException(403, "Not allowed to issue a QR for this booking")
-    if booking.status != "CONFIRMED":
-        raise HTTPException(409, "QR is available only for confirmed bookings")
+    if booking.status != "CONFIRMED" or booking.paid_at is None:
+        raise HTTPException(409, "QR is available only for paid, confirmed bookings")
     return _issue_booking_qr(booking, db)
 
 
@@ -884,8 +896,8 @@ def issue_owner_booking_qr(booking_id: int, principal: Principal = Depends(curre
         raise
     if not owns_venue:
         raise HTTPException(403, "Owner does not manage this booking venue")
-    if booking.status != "CONFIRMED":
-        raise HTTPException(409, "QR is available only for confirmed bookings")
+    if booking.status != "CONFIRMED" or booking.paid_at is None:
+        raise HTTPException(409, "QR is available only for paid, confirmed bookings")
     return _issue_booking_qr(booking, db)
 
 
@@ -913,16 +925,20 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
     if booking.status == "CANCELLED":
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "BOOKING_CANCELLED")
         raise HTTPException(409, "Cancelled bookings cannot check in")
-    if booking.status != "CONFIRMED":
+    if booking.status != "CONFIRMED" or booking.paid_at is None:
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "BOOKING_NOT_CONFIRMED")
-        raise HTTPException(409, "Booking is not confirmed")
+        raise HTTPException(409, "Booking is not paid and confirmed")
     if qr_record.used_at is not None:
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "QR_ALREADY_USED")
         raise HTTPException(409, "QR was already used")
     now = utcnow()
-    if now < booking.start_time - timedelta(minutes=30) or now >= booking.end_time:
+    first_start, first_end = _first_reserved_slot_window(booking)
+    if (
+        not get_settings().demo_checkin_mode
+        and (now < first_start - timedelta(minutes=30) or now >= first_end)
+    ):
         _record_checkin(db, principal.user_id, booking.id, "FAILED", "OUTSIDE_CHECKIN_WINDOW")
-        raise HTTPException(409, "Check-in is allowed from 30 minutes before start until before booking end")
+        raise HTTPException(409, "Check-in is allowed from 30 minutes before the first slot until it ends")
     consumed = db.connection().execute(
         update(BookingQRToken).where(BookingQRToken.id == qr_record.id, BookingQRToken.used_at.is_(None))
         .values(used_at=now)

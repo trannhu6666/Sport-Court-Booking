@@ -14,3 +14,10 @@ def test_shared_environment_names_are_used(monkeypatch):
     assert settings.jwt_algorithm == "HS256"
     assert settings.internal_service_token == "fake-shared-internal-token"
     assert settings.jwt_issuer == "sport-court-auth"
+
+
+def test_demo_checkin_mode_defaults_to_disabled(monkeypatch):
+    monkeypatch.delenv("BOOKING_DEMO_CHECKIN_MODE", raising=False)
+    settings = Settings(_env_file=None)
+
+    assert settings.demo_checkin_mode is False

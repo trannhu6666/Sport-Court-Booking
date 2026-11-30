@@ -5,7 +5,7 @@ import hashlib
 import pytest
 from sqlalchemy import select
 
-from app.models import Booking, BookingQRToken, CheckinLog, EmailLog
+from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog
 from app.security import Principal
 from app.api import router as booking_router
 
@@ -157,6 +157,134 @@ def test_qr_checkin_end_time_boundary(client, context, monkeypatch, end_offset, 
             assert booking.status == "CONFIRMED"
             log = db.scalar(select(CheckinLog).where(CheckinLog.booking_id == booking_id))
             assert log.reason == "OUTSIDE_CHECKIN_WINDOW"
+
+
+def test_multi_slot_qr_window_closes_at_end_of_first_slot(client, context, monkeypatch):
+    import app.api
+
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    observed_at = datetime(2030, 1, 1, 12, 0, 0)
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        booking.start_time = observed_at - timedelta(minutes=20)
+        booking.end_time = observed_at + timedelta(hours=2)
+        db.add_all([
+            BookingSlot(
+                booking_id=booking_id, slot_id=901, venue_id=3, court_id=4,
+                slot_date=observed_at.date(), start_time=observed_at - timedelta(minutes=20),
+                end_time=observed_at - timedelta(minutes=10), price_per_hour=25,
+                total_amount=25, status="CONFIRMED",
+            ),
+            BookingSlot(
+                booking_id=booking_id, slot_id=902, venue_id=3, court_id=4,
+                slot_date=observed_at.date(), start_time=observed_at - timedelta(minutes=10),
+                end_time=observed_at + timedelta(hours=2), price_per_hour=25,
+                total_amount=25, status="CONFIRMED",
+            ),
+        ])
+        db.commit()
+    token = issue_qr(api, booking_id)
+    monkeypatch.setattr(app.api, "utcnow", lambda: observed_at)
+    context["principal"] = Principal(8, "OWNER")
+
+    response = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+
+    assert response.status_code == 409
+    with factory() as db:
+        assert db.get(Booking, booking_id).status == "CONFIRMED"
+        log = db.scalar(select(CheckinLog).where(CheckinLog.booking_id == booking_id))
+        assert log.reason == "OUTSIDE_CHECKIN_WINDOW"
+
+
+def test_multi_slot_qr_accepts_checkin_during_first_slot(client, context, monkeypatch):
+    import app.api
+
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    observed_at = datetime(2030, 1, 1, 12, 0, 0)
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        booking.start_time = observed_at - timedelta(minutes=10)
+        booking.end_time = observed_at + timedelta(hours=2)
+        db.add_all([
+            BookingSlot(
+                booking_id=booking_id, slot_id=911, venue_id=3, court_id=4,
+                slot_date=observed_at.date(), start_time=observed_at - timedelta(minutes=10),
+                end_time=observed_at + timedelta(minutes=30), price_per_hour=25,
+                total_amount=25, status="CONFIRMED",
+            ),
+            BookingSlot(
+                booking_id=booking_id, slot_id=912, venue_id=3, court_id=4,
+                slot_date=observed_at.date(), start_time=observed_at + timedelta(minutes=30),
+                end_time=observed_at + timedelta(hours=2), price_per_hour=25,
+                total_amount=25, status="CONFIRMED",
+            ),
+        ])
+        db.commit()
+    token = issue_qr(api, booking_id)
+    monkeypatch.setattr(app.api, "utcnow", lambda: observed_at)
+    context["principal"] = Principal(8, "OWNER")
+
+    response = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+
+    assert response.status_code == 200, response.text
+    with factory() as db:
+        assert db.get(Booking, booking_id).status == "CHECKED_IN"
+
+
+def test_demo_checkin_mode_bypasses_only_time_window(client, context, monkeypatch):
+    from types import SimpleNamespace
+    import app.api
+
+    api, _, factory = client
+    booking_id = seed_booking(factory, start_delta=60, end_delta=120)
+    token = issue_qr(api, booking_id)
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(demo_checkin_mode=True))
+    context["principal"] = Principal(8, "OWNER")
+
+    response = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "CHECKED_IN"
+    assert api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token}).status_code == 409
+
+
+def test_demo_checkin_mode_still_requires_paid_booking_and_venue_ownership(client, context, monkeypatch):
+    from types import SimpleNamespace
+    import app.api
+
+    api, _, factory = client
+    booking_id = seed_booking(factory, venue_id=3, start_delta=60, end_delta=120)
+    token = issue_qr(api, booking_id)
+    with factory() as db:
+        db.get(Booking, booking_id).paid_at = None
+        db.commit()
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(demo_checkin_mode=True))
+    context["principal"] = Principal(8, "OWNER")
+
+    unpaid = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+    assert unpaid.status_code == 409
+    assert unpaid.json()["detail"] == "Booking is not paid and confirmed"
+
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        booking.paid_at = datetime.utcnow()
+        db.commit()
+    context["principal"] = Principal(9, "OWNER")
+    wrong_owner = api.post("/api/v1/owner/check-ins", json={"venue_id": 3, "qr_token": token})
+    assert wrong_owner.status_code == 403
+
+
+def test_qr_cannot_be_issued_for_confirmed_booking_without_paid_at(client):
+    api, _, factory = client
+    booking_id = seed_booking(factory)
+    with factory() as db:
+        booking = db.get(Booking, booking_id)
+        booking.paid_at = None
+        db.commit()
+
+    assert api.post(f"/api/v1/bookings/{booking_id}/qr").status_code == 409
 
 
 def test_wrong_venue_customer_and_cancelled_booking_are_rejected(client, context):

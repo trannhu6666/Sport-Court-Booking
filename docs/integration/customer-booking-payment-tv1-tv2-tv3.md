@@ -106,7 +106,7 @@ Payment’s PaymentNotification status is distinct from Booking EmailLog deliver
 | POST /api/v1/bookings/{booking_id}/cancel | No body → booking and refund_issued=false | Own CUSTOMER booking only; requires CONFIRMED, paid, not checked in, within 30 minutes after payment and before start. Multi-slot: Court `cancel-confirmed` must confirm the complete session release before Booking becomes CANCELLED. Legacy single-slot: Booking calls Court's legacy slot release. No automatic refund. |
 | POST /api/v1/bookings/{booking_id}/qr | No body → booking_id, one-time qr_payload, issued_at | Own CUSTOMER booking only; status must be CONFIRMED. Stores SHA-256 hash, returns raw token once; unused token can be rotated; used token cannot be reissued |
 
-Booking check-in requires a valid issued QR, OWNER JWT, and Court-verified ownership for the submitted venue. The QR is single use. Current code permits check-in from 30 minutes before booking start until strictly before booking end. There is no QR-specific expiry timestamp in the inspected model; the time window applies to check-in.
+Booking check-in requires a valid issued QR, a paid and confirmed booking, OWNER JWT, and Court-verified ownership for the submitted venue. The QR is single use. In normal mode, check-in is permitted from 30 minutes before the first reserved slot until strictly before that first slot ends, including for multi-slot bookings. The opt-in `BOOKING_DEMO_CHECKIN_MODE` environment flag bypasses only that time window and defaults to disabled; payment, booking state, QR validity, venue ownership, and one-time use remain enforced. There is no QR-specific expiry timestamp in the inspected model.
 
 ### Confirmed Booking cancellation
 

@@ -193,6 +193,7 @@ services:
       BOOKING_SMTP_APP_PASSWORD: ${BOOKING_SMTP_APP_PASSWORD:-}
       BOOKING_SMTP_FROM: ${BOOKING_SMTP_FROM:-no-reply@sport-court.local}
       BOOKING_SMTP_STARTTLS: ${BOOKING_SMTP_STARTTLS:-false}
+      BOOKING_DEMO_CHECKIN_MODE: ${BOOKING_DEMO_CHECKIN_MODE:-false}
     ports:
       - "${BOOKING_HOST_PORT:-8003}:8003"
     depends_on:
