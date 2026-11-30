@@ -18,7 +18,7 @@
 .ui-preview-label { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .ui-preview-label > span { width: 7px; height: 7px; border-radius: 50%; background: #48a66c; }
 .ui-preview-switch { display: inline-flex; padding: 2px; border-radius: 999px; background: #eef4f0; }
-.ui-preview-switch button { border: 0; border-radius: 999px; background: transparent; color: #50665a; padding: 5px 10px; font: inherit; cursor: pointer; }
+.ui-preview-switch button { border: 1px solid #cbd8cf; border-radius: 999px; background: transparent; color: #50665a; padding: 5px 10px; font: inherit; cursor: pointer; }
 .ui-preview-switch button[aria-pressed="true"] { background: #23804b; color: #fff; }
 .ui-preview-switch button:focus-visible { outline: 2px solid #1a6b3b; outline-offset: 2px; }
 @media (max-width: 575.98px) {

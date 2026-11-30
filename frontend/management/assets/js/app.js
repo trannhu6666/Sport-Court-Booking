@@ -618,12 +618,13 @@
     return badge(active ? "Active" : "Inactive");
   }
   function apiTime(value) {
-    return esc(window.ManagementDateTime.formatBusinessTime(value) || String(value || "").slice(0, 5));
+    return esc(window.ManagementDateTime.formatBusinessTime(value) || "Unavailable");
   }
   function apiDate(value) {
-    return esc(window.ManagementDateTime.formatBusinessDate(value) || String(value || ""));
+    return esc(window.ManagementDateTime.formatBusinessDate(value) || "Unavailable");
   }
-  function formatInstant(value) { return esc(window.ManagementDateTime.formatInstant(value) || String(value || "")); }
+  function formatInstant(value) { return esc(window.ManagementDateTime.formatInstant(value) || "Unavailable"); }
+  function isAvailableSlot(slot) { return dataMode === "demo" ? !!slot.is_active : slot.status === "AVAILABLE"; }
   function courtDisplayName(booking) {
     if (booking && typeof booking.court_name === "string" && booking.court_name.trim()) return booking.court_name.trim();
     var courts = courtResources.courts && courtResources.courts.data || [];
@@ -671,6 +672,13 @@
     var label = next === "ACTIVE" ? "Reactivate" : (next === "MAINTENANCE" ? "Set maintenance" : "Deactivate");
     var style = next === "ACTIVE" ? "btn-outline-success" : "btn-outline-danger";
     return '<button type="button" class="btn btn-sm ' + style + '" data-court-status-resource="' + resource + '" data-court-status-id="' + esc(record.id) + '" data-court-status-next="' + next + '">' + label + '</button>';
+  }
+  function timeSlotStatusActionButton(slot) {
+    if (!slot || (slot.status !== "AVAILABLE" && slot.status !== "INACTIVE")) return "";
+    var next = slot.status === "AVAILABLE" ? "INACTIVE" : "AVAILABLE";
+    var label = next === "INACTIVE" ? "Deactivate" : "Reactivate";
+    var style = next === "INACTIVE" ? "btn-outline-danger" : "btn-outline-success";
+    return '<button type="button" class="btn btn-sm ' + style + '" data-slot-status data-slot-id="' + esc(slot.id) + '" data-slot-status-next="' + next + '">' + label + '</button>';
   }
   function crudDeleteButton(resource, id) {
     if (dataMode !== "demo") return "";
@@ -916,7 +924,7 @@
         value = ownerVenue ? ownerDisplayName(ownerVenue.owner_id) : "Owner information unavailable";
       }
       if (resource === "venues" && field[0] === "owner_id") value = ownerDisplayName(value);
-      else if (resource === "venues" && field[0] === "created_at") value = formatInstant(value) || value;
+      else if (resource === "venues" && field[0] === "created_at") value = window.ManagementDateTime.formatInstant(value) || "Unavailable";
       else if (resource === "time-slots" && field[0] === "court_id") {
         var detailResources = currentResources(true);
         var detailCourt = detailResources.courts.data.find(function (court) { return String(court.id) === String(item.court_id); });
@@ -1154,7 +1162,7 @@
     var courts = resources.courts;
     var slots = resources.slots;
     if (active === "admin-dashboard") {
-      var activeSlots = slots.status === "loaded" ? slots.data.filter(function (slot) { return slot.is_active; }).length : "?";
+      var activeSlots = slots.status === "loaded" ? slots.data.filter(isAvailableSlot).length : "?";
       var accountStats = dataMode === "demo" ? demoAccountStats() : [];
       var bookingStats = dataMode === "demo" ? demoBookingStats() : [];
       var overview = adminOverviewState.data;
@@ -1182,7 +1190,7 @@
         '<div class="content-grid">' + panel("Court catalogue", catalogueSummaryBody, dataMode === "demo" ? "Demo catalogue" : "Current catalogue") +
         '</div><div class="mt-3 d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="#/admin-venues">Open venue registry</a><a class="btn btn-outline-secondary btn-sm" href="#/admin-bookings">Open bookings</a></div>';
     }
-    var activeSlots = slots.status === "loaded" ? slots.data.filter(function (slot) { return slot.is_active; }).length : "?";
+    var activeSlots = slots.status === "loaded" ? slots.data.filter(isAvailableSlot).length : "?";
     var values = [
       sports.status === "loaded" ? sports.data.length : "?",
       venues.status === "loaded" ? venues.data.length : "?",
@@ -1598,9 +1606,6 @@
       customerRows = [["Booking type", "Walk-in guest"], ["Guest name", booking.guest_name || "Guest details unavailable"]];
       if (booking.guest_phone) customerRows.push(["Guest phone", booking.guest_phone]);
       if (booking.guest_email) customerRows.push(["Guest email", booking.guest_email]);
-    } else if (apiBooking && booking.customer_id !== null) {
-      customerRows.push(["Customer name", booking.customer_name || "Customer details unavailable"]);
-      if (booking.customer_phone) customerRows.push(["Customer phone", booking.customer_phone]);
     }
     if (!apiBooking && booking.customer.email) customerRows.push(["Email", booking.customer.email]);
     if (!apiBooking && booking.customer.phone) customerRows.push(["Phone", booking.customer.phone]);
@@ -1609,6 +1614,9 @@
       customerRows.push(["Name", related.customer.full_name || "Unavailable"]);
       if (related.customer.phone) customerRows.push(["Phone", related.customer.phone]);
       if (related.customer.email) customerRows.push(["Email", related.customer.email]);
+    } else if (apiBooking && booking.customer_id !== null) {
+      if (booking.customer_name) customerRows.push(["Name", booking.customer_name]);
+      if (booking.customer_phone) customerRows.push(["Phone", booking.customer_phone]);
     }
     if (apiBooking && related.payment) {
       statusRows.push(["Payment status", related.payment.status]);
@@ -1819,7 +1827,10 @@
           var sport = court && resources.sports.data.find(function (item) { return item.id === court.sport_id; });
           var actions = '<div class="table-action-group">' + detailButton("time-slots", slot.id);
           if (dataMode === "demo") actions += '<div class="crud-actions">' + crudOpenButton("slots", slot.id, "Edit") + crudDeleteButton("slots", slot.id) + "</div>";
-          else if (!adminView && authUser && authUser.role === "OWNER" && slot.status === "AVAILABLE") actions += '<div class="crud-actions">' + crudOpenButton("slots", slot.id, "Edit") + "</div>";
+          else if (!adminView && authUser && authUser.role === "OWNER") {
+            if (slot.status === "AVAILABLE") actions += '<div class="crud-actions">' + crudOpenButton("slots", slot.id, "Edit") + timeSlotStatusActionButton(slot) + "</div>";
+            else if (slot.status === "INACTIVE") actions += '<div class="crud-actions">' + timeSlotStatusActionButton(slot) + "</div>";
+          }
           actions += '</div>';
           return '<tr><td>' + apiDate(slot.slot_date) + '</td><td>' + esc(venue ? venue.name : "Venue information unavailable") + '</td><td>' + esc(court ? court.name : "Court information unavailable") + '</td><td>' + esc(sport ? sport.name : "Sport information unavailable") + '</td><td>' + apiTime(slot.start_time) + ' - ' + apiTime(slot.end_time) + '</td><td>' + (dataMode === "demo" ? courtStatus(slot.is_active) : statusBadge(slot.status)) + '</td><td class="table-actions">' + actions + '</td></tr>';
         }).join("");
@@ -1833,7 +1844,7 @@
     var venueOptions = venues.data.map(function (venue) {
       return '<option value="' + esc(venue.id) + '" ' + (String(venue.id) === String(scheduleFilters.venueId) ? "selected" : "") + '>' + esc(venue.name) + '</option>';
     }).join("");
-    var activeSlots = resources.slots.status === "loaded" ? resources.slots.data.filter(function (slot) { return slot.is_active; }).length : "?";
+    var activeSlots = resources.slots.status === "loaded" ? resources.slots.data.filter(isAvailableSlot).length : "?";
     var relationErrors = ["venues", "courts", "sports"].filter(function (key) { return resources[key].status === "error"; }).map(function (key) { return resourceError(key, resources[key].error); }).join("");
     var refreshing = dataMode !== "demo" && slotsState.status === "loading";
     var scheduleActions = '<div class="page-heading-actions schedule-heading-actions"><button class="btn btn-outline-secondary" type="button" data-schedule-retry ' + (refreshing ? 'disabled aria-busy="true"' : '') + '><i class="bi bi-arrow-clockwise me-1"></i>' + (refreshing ? "Loading..." : "Refresh") + '</button>' +
@@ -1846,7 +1857,7 @@
         calendarPickerMarkup("schedule-filter", "Filter date", scheduleFilters.date) +
         '<select class="form-select" data-schedule-venue data-focus-key="schedule-venue" aria-label="Filter by venue"><option value="">All venues</option>' + venueOptions + '</select>' +
         '<select class="form-select" data-schedule-court data-focus-key="schedule-court" aria-label="Filter by court"><option value="">All courts</option>' + courtOptions + '</select>' +
-        '<select class="form-select" data-schedule-status data-focus-key="schedule-status" aria-label="Filter by status"><option value="">All statuses</option>' + (dataMode === "demo" ? '<option value="true" ' + (scheduleFilters.status === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (scheduleFilters.status === "false" ? "selected" : "") + '>Inactive</option>' : ["AVAILABLE", "HOLD", "CONFIRMED"].map(function (status) { return '<option value="' + status + '" ' + (scheduleFilters.status === status ? "selected" : "") + '>' + status.replace("_", " ") + '</option>'; }).join("")) + '</select>' +
+        '<select class="form-select" data-schedule-status data-focus-key="schedule-status" aria-label="Filter by status"><option value="">All statuses</option>' + (dataMode === "demo" ? '<option value="true" ' + (scheduleFilters.status === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (scheduleFilters.status === "false" ? "selected" : "") + '>Inactive</option>' : ["AVAILABLE", "HOLD", "CONFIRMED", "INACTIVE"].map(function (status) { return '<option value="' + status + '" ' + (scheduleFilters.status === status ? "selected" : "") + '>' + status.replace("_", " ") + '</option>'; }).join("")) + '</select>' +
         '<button class="btn btn-outline-secondary" type="button" data-schedule-reset>Reset filters</button></div>' +
         ((dataMode === "demo" || (authUser && authUser.role === "OWNER" && canManageApi)) ? crudFormMarkup("slots", resources) : "") + statusBlock,
       dataMode === "demo" ? "Demo refresh restores the sample Time Slots." : "Slot availability is controlled by Court Service.",
@@ -2294,9 +2305,9 @@
   function adminRevenuePage() {
     var range = adminRevenueDateRange(adminRevenueFilters);
     var body = '<div class="panel-body text-secondary" role="status">Select a period to load successful Payment records.</div>';
-    var actions = '<div class="d-flex flex-wrap gap-2 ms-auto"><button class="btn btn-outline-success no-print" type="button" data-admin-revenue-export ' + (adminRevenueState.status !== "loaded" ? "disabled" : "") + '>Export CSV</button><button class="btn btn-outline-secondary no-print" type="button" data-admin-revenue-print ' + (adminRevenueState.status !== "loaded" ? "disabled" : "") + '>Print report</button></div>';
+    var actions = '<div class="page-heading-actions"><button class="btn btn-outline-secondary" type="button" data-admin-revenue-refresh ' + (adminRevenueState.status === "loading" ? "disabled" : "") + '>Refresh</button><button class="btn btn-outline-success" type="button" data-admin-revenue-export ' + (adminRevenueState.status !== "loaded" ? "disabled" : "") + '>Export CSV</button></div>';
     if (adminRevenueState.status === "idle" || adminRevenueState.status === "loading") body = '<div class="panel-body" role="status">Loading Payment records…</div>';
-    else if (adminRevenueState.status === "error") body = '<div class="panel-body"><div class="alert alert-warning mb-0" role="alert">' + esc(adminRevenueState.error) + ' <button class="btn btn-sm btn-outline-secondary no-print" type="button" data-admin-revenue-retry>Retry</button></div></div>';
+    else if (adminRevenueState.status === "error") body = '<div class="panel-body"><div class="alert alert-warning mb-0" role="alert">' + esc(adminRevenueState.error) + '</div></div>';
     else if (adminRevenueState.status === "loaded") {
       var payments = adminRevenueState.items.filter(function (payment) {
         var paidDate = paymentVietnamDate(payment.paid_at);
@@ -2306,13 +2317,13 @@
       var transactions = payments.length ? '<div class="table-wrap"><table class="table revenue-table"><thead><tr><th>Payment</th><th>Booking</th><th>Method</th><th>Paid at (Vietnam)</th><th>Status</th><th>Amount</th></tr></thead><tbody>' + payments.map(function (payment) {
         return '<tr><td class="table-primary-text">' + esc(payment.payment_code || payment.id) + '</td><td>' + esc(payment.booking_id) + '</td><td>' + esc(payment.method || "Unknown") + '</td><td>' + esc(paymentVietnamDateTime(payment.paid_at)) + '</td><td>' + statusBadge(payment.status) + '</td><td>' + esc(formatBookingAmount(Number(payment.amount))) + '</td></tr>';
       }).join("") + '</tbody></table></div>' : '<div class="panel-body text-secondary" role="status">No successful payments were recorded for this period.</div>';
-      body = '<div class="panel-body"><div class="content-grid"><article class="stat-card"><div class="stat-top"><span class="stat-label">Successful payments</span></div><div class="stat-value">' + payments.length + '</div></article><article class="stat-card"><div class="stat-top"><span class="stat-label">Recognized revenue</span></div><div class="stat-value">' + esc(formatPaymentTotal(totalMinor)) + '</div></article></div><p class="small text-secondary mt-3">Payment records from the Payment Service · ' + esc(range.from) + ' through ' + esc(range.to) + ' (Vietnam calendar dates).</p>' + transactions + '</div>';
+      body = '<div class="panel-body"><div class="content-grid"><article class="stat-card"><div class="stat-top"><span class="stat-label">Successful payments</span></div><div class="stat-value">' + payments.length + '</div></article><article class="stat-card"><div class="stat-top"><span class="stat-label">Recognized revenue</span></div><div class="stat-value">' + esc(formatPaymentTotal(totalMinor)) + '</div></article></div><p class="small text-secondary mt-3">Payment records from the Payment Service · ' + apiDate(range.from) + ' through ' + apiDate(range.to) + ' (Vietnam calendar dates).</p>' + transactions + '</div>';
     }
     var presets = [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["year", "Yearly"]].map(function (item) {
       return '<button class="btn btn-sm ' + (adminRevenueFilters.preset === item[0] ? "btn-success" : "btn-outline-secondary") + ' no-print" type="button" data-admin-revenue-preset="' + item[0] + '" ' + (adminRevenueState.status === "loading" ? "disabled" : "") + '>' + item[1] + '</button>';
     }).join("");
-    var filters = '<form class="toolbar no-print" data-admin-revenue-form><div class="d-flex flex-wrap gap-2">' + presets + '</div>' + calendarPickerMarkup("admin-revenue-from", "Date from", adminRevenueFilters.preset === "custom" ? adminRevenueFilters.date_from : range.from, { emptyLabel: "Date from" }) + calendarPickerMarkup("admin-revenue-to", "Date to", adminRevenueFilters.preset === "custom" ? adminRevenueFilters.date_to : range.to, { emptyLabel: "Date to" }) + '<button class="btn btn-success" type="submit" ' + (adminRevenueState.status === "loading" ? "disabled" : "") + '>View report</button><button class="btn btn-outline-secondary" type="button" data-admin-revenue-retry ' + (adminRevenueState.status === "loading" ? "disabled" : "") + '>Refresh</button>' + actions + '</form>';
-    return heading("admin-revenue") + panel("System revenue", filters + body, "Successful payments only · recognized by Payment.paid_at");
+    var filters = '<div class="toolbar no-print admin-revenue-filter-toolbar"><div class="d-flex flex-wrap gap-2" role="group" aria-label="Revenue date presets">' + presets + '</div>' + calendarPickerMarkup("admin-revenue-from", "Date from", adminRevenueFilters.preset === "custom" ? adminRevenueFilters.date_from : range.from, { emptyLabel: "Date from" }) + calendarPickerMarkup("admin-revenue-to", "Date to", adminRevenueFilters.preset === "custom" ? adminRevenueFilters.date_to : range.to, { emptyLabel: "Date to" }) + '</div>';
+    return heading("admin-revenue", actions) + panel("System revenue", filters + body, "Successful payments only · recognized by Payment.paid_at");
   }
   function loadOwnerRevenueReport() {
     var venueId = revenueSummaryFilters.venue_id;
@@ -2407,7 +2418,7 @@
         return '<tr><td>' + esc(payment.payment_code) + '</td><td>#' + esc(payment.booking_id) + '</td><td>' + esc(payment.method) + '</td><td>' + esc(paymentVietnamDateTime(payment.paid_at)) + '</td><td>' + statusBadge(payment.status) + '</td><td>' + esc(formatBookingAmount(Number(payment.amount))) + '</td></tr>';
       }).join("");
       var table = transactionRows ? '<div class="table-wrap mt-3"><table class="table"><thead><tr><th>Payment</th><th>Booking</th><th>Method</th><th>Paid at (Vietnam)</th><th>Status</th><th>Amount</th></tr></thead><tbody>' + transactionRows + '</tbody></table></div>' : '<p class="text-secondary mt-3" role="status">No Payment transactions in this period.</p>';
-      body = '<div class="panel-body"><div class="content-grid"><article class="stat-card"><div class="stat-top"><span class="stat-label">Successful payments</span></div><div class="stat-value">' + esc(state.data.successful_payment_count) + '</div></article><article class="stat-card"><div class="stat-top"><span class="stat-label">Recognized revenue</span></div><div class="stat-value">' + esc(formatBookingAmount(Number(state.data.total_revenue))) + '</div></article></div><p class="text-secondary small mt-3 mb-0">Revenue comes from Payment records with SUCCESS status and their paid_at time · ' + esc(range.from) + ' through ' + esc(range.to) + ' (Vietnam dates).</p>' + table + (ownerRevenuePaymentsState.hasMore ? '<button class="btn btn-outline-secondary mt-3" type="button" data-owner-revenue-more ' + (ownerRevenuePaymentsState.status === "loading-more" ? "disabled" : "") + '>' + (ownerRevenuePaymentsState.status === "loading-more" ? "Loading…" : "Load more transactions") + '</button>' : '') + (ownerRevenuePaymentsState.error ? '<p class="text-warning small mt-2" role="status">' + esc(ownerRevenuePaymentsState.error) + '</p>' : '') + '</div>';
+      body = '<div class="panel-body"><div class="content-grid"><article class="stat-card"><div class="stat-top"><span class="stat-label">Successful payments</span></div><div class="stat-value">' + esc(state.data.successful_payment_count) + '</div></article><article class="stat-card"><div class="stat-top"><span class="stat-label">Recognized revenue</span></div><div class="stat-value">' + esc(formatBookingAmount(Number(state.data.total_revenue))) + '</div></article></div><p class="text-secondary small mt-3 mb-0">Revenue comes from Payment records with SUCCESS status and their paid_at time · ' + apiDate(range.from) + ' through ' + apiDate(range.to) + ' (Vietnam dates).</p>' + table + (ownerRevenuePaymentsState.hasMore ? '<button class="btn btn-outline-secondary mt-3" type="button" data-owner-revenue-more ' + (ownerRevenuePaymentsState.status === "loading-more" ? "disabled" : "") + '>' + (ownerRevenuePaymentsState.status === "loading-more" ? "Loading…" : "Load more transactions") + '</button>' : '') + (ownerRevenuePaymentsState.error ? '<p class="text-warning small mt-2" role="status">' + esc(ownerRevenuePaymentsState.error) + '</p>' : '') + '</div>';
     }
     var actions = '<div class="page-heading-actions"><button class="btn btn-outline-success" type="button" data-owner-revenue-export ' + (state.status !== "loaded" || ownerRevenuePaymentsState.status === "loading-more" ? "disabled" : "") + '>Export</button><button class="btn btn-outline-secondary" type="button" data-owner-revenue-refresh ' + (state.status === "loading" ? "disabled" : "") + '>Refresh</button></div>';
     return heading("revenue", actions) + panel("Revenue overview", filters + body, "Payment Service is the source for completed transaction totals and history.");
@@ -2794,29 +2805,15 @@
     showManagedModal(modal, host);
   }
   function wireActions() {
-    var adminRevenueForm = document.querySelector("[data-admin-revenue-form]");
-    if (adminRevenueForm) adminRevenueForm.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var dateFrom = adminRevenueFilters.date_from;
-      var dateTo = adminRevenueFilters.date_to;
-      if (!dateFrom || !dateTo || dateTo < dateFrom) {
-        toast("Choose a valid date range with the start date on or before the end date.");
-        return;
-      }
-      adminRevenueFilters = { preset: "custom", date_from: dateFrom, date_to: dateTo };
-      loadAdminRevenue();
-    });
     document.querySelectorAll("[data-admin-revenue-preset]").forEach(function (button) {
       button.addEventListener("click", function () {
         adminRevenueFilters = { preset: button.dataset.adminRevenuePreset, date_from: "", date_to: "" };
         loadAdminRevenue();
       });
     });
-    document.querySelectorAll("[data-admin-revenue-retry]").forEach(function (button) {
+    document.querySelectorAll("[data-admin-revenue-refresh]").forEach(function (button) {
       button.addEventListener("click", loadAdminRevenue);
     });
-    var printAdminRevenue = document.querySelector("[data-admin-revenue-print]");
-    if (printAdminRevenue) printAdminRevenue.addEventListener("click", function () { if (adminRevenueState.status === "loaded") window.print(); });
     var exportAdminRevenue = document.querySelector("[data-admin-revenue-export]");
     if (exportAdminRevenue) exportAdminRevenue.addEventListener("click", function () {
       if (adminRevenueState.status !== "loaded") return;
@@ -3008,6 +3005,32 @@
     });
     document.querySelectorAll("[data-crud-delete]").forEach(function (el) {
       el.addEventListener("click", function () { if (previewMode) return; deactivateDemoRecord(el.dataset.crudDelete, el.dataset.crudId); });
+    });
+    document.querySelectorAll("[data-slot-status]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        if (previewMode || !authUser || authUser.role !== "OWNER") return;
+        var nextStatus = button.dataset.slotStatusNext;
+        var update = function () {
+          button.disabled = true;
+          window.CourtApi.patch("/api/v1/owner/slots/" + encodeURIComponent(button.dataset.slotId) + "/status", { status: nextStatus })
+            .then(function (updated) {
+              if (!updated || String(updated.id) !== String(button.dataset.slotId) || updated.status !== nextStatus) {
+                throw new Error("Court Service did not confirm the requested time slot status.");
+              }
+              [courtResources.slots.data, scheduleState.data].forEach(function (items) {
+                var index = items.findIndex(function (slot) { return String(slot.id) === String(updated.id); });
+                if (index >= 0) items[index] = updated;
+              });
+              render();
+              toast(nextStatus === "INACTIVE" ? "Time slot deactivated. Booking history was preserved." : "Time slot reactivated.");
+            })
+            .catch(function (error) { toast(apiErrorText(error)); })
+            .finally(function () { button.disabled = false; });
+        };
+        if (nextStatus === "INACTIVE") {
+          showActionConfirmation("Deactivate time slot", "This time slot will no longer be available for new bookings. Held or confirmed slots cannot be deactivated, and historical booking data will be preserved.", "Deactivate", update);
+        } else update();
+      });
     });
     document.querySelectorAll("[data-court-status-resource]").forEach(function (el) {
       el.addEventListener("click", function () {
