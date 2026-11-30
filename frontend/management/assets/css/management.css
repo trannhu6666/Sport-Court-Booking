@@ -480,8 +480,7 @@ button, input, select { font: inherit; }
 
 /* Owner/Admin registry tabs and fast filter toolbars. */
 .registry-tabs { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 12px; padding: 0 2px 2px; border-bottom: 1px solid var(--line); }
-.registry-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; border: 1px solid #d5dfd7; border-bottom-width: 2px; border-radius: 8px 8px 0 0; background: transparent; color: #647169; font-size: 14px; font-weight: 600; white-space: nowrap; }
-.registry-tab:hover { color: var(--accent); }
+.registry-tab { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #647169; font-size: 14px; font-weight: 600; white-space: nowrap; }.registry-tab:hover { color: var(--accent); }
 .registry-tab.active { border-bottom-color: var(--accent); color: var(--accent); }
 .registry-tab span { color: #8a978e; font-size: 10px; }
 .registry-toolbar { display: grid; align-items: stretch; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #edf1ee; }
