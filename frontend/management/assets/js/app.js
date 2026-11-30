@@ -1333,7 +1333,7 @@
       }).join("");
       body = '<div class="table-wrap"><table class="table owner-overdue-table"><thead><tr><th>Booking</th><th>Customer</th><th>Venue</th><th>Court</th><th>Reserved time</th><th>Payment</th><th>Check-in</th><th>Status</th><th>Overdue</th><th>Actions</th></tr></thead><tbody id="owner-overdue-rows">' + rows + '</tbody></table></div>';
     }
-    return panel("Awaiting completion", body, "A reminder appears 15 minutes after the final reserved slot ends.", "", "calendar-panel-card");
+    return panel("Awaiting completion", body, "A reminder appears 15 minutes after the final reserved slot ends.", "", "calendar-panel-card owner-overdue-panel");
   }
   function loadOwnerBookingPaymentStatuses(bookings, requestId) {
     var next = 0;
