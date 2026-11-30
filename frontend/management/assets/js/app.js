@@ -648,8 +648,10 @@
   }
   function courtStatusActionButton(resource, record) {
     var status = record.status || (record.is_active ? "ACTIVE" : "INACTIVE");
-    var next = resource === "venues" ? (status === "ACTIVE" ? "INACTIVE" : "ACTIVE") : (status === "ACTIVE" ? "MAINTENANCE" : "ACTIVE");
-    return '<button type="button" class="btn btn-sm btn-outline-secondary" data-court-status-resource="' + resource + '" data-court-status-id="' + esc(record.id) + '" data-court-status-next="' + next + '">Set ' + next.replace("_", " ") + '</button>';
+    var next = resource === "courts" ? (status === "ACTIVE" ? "MAINTENANCE" : "ACTIVE") : (status === "ACTIVE" ? "INACTIVE" : "ACTIVE");
+    var label = next === "ACTIVE" ? "Reactivate" : (next === "MAINTENANCE" ? "Set maintenance" : "Deactivate");
+    var style = next === "ACTIVE" ? "btn-outline-success" : "btn-outline-danger";
+    return '<button type="button" class="btn btn-sm ' + style + '" data-court-status-resource="' + resource + '" data-court-status-id="' + esc(record.id) + '" data-court-status-next="' + next + '">' + label + '</button>';
   }
   function crudDeleteButton(resource, id) {
     if (dataMode !== "demo") return "";
@@ -1012,7 +1014,7 @@
       esc(authUser ? (authUser.role + " account") : (admin ? "Demo Administrator" : "Demo Owner account")) + '</small></div></header><main class="page-content">' + content +
       '<footer class="page-footer">Sports Court Booking · Management workspace</footer></main></div></div>';
     if (previewMode) {
-      document.querySelectorAll("[data-crud-delete], [data-booking-complete], [data-admin-user-status], [data-scanner-start], [data-scanner-stop], [data-owner-qr-submit], [data-demo-qr-submit], [data-confirm-action]").forEach(function (control) {
+      document.querySelectorAll("[data-crud-delete], [data-court-status-resource], [data-booking-complete], [data-admin-user-status], [data-scanner-start], [data-scanner-stop], [data-owner-qr-submit], [data-demo-qr-submit], [data-confirm-action]").forEach(function (control) {
         control.disabled = true;
         control.title = "Disabled in UI Preview";
       });
@@ -1698,6 +1700,7 @@
       var sportRows = sports.data.map(function (sport) {
         var actions = '<div class="table-action-group">' + detailButton("sports", sport.id);
         if (canManageDemo || (dataMode === "api" && canEditApiResource("sports"))) actions += '<div class="crud-actions">' + crudOpenButton("sports", sport.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("sports", sport.id) : "") + '</div>';
+        if (dataMode === "api" && authUser && authUser.role === "ADMIN") actions += '<div class="crud-actions">' + courtStatusActionButton("sports", sport) + '</div>';
         actions += '</div>';
         return '<tr data-registry-row data-kind="sports" data-search="' + esc((sport.name + " " + (sport.description || "")).toLowerCase()) + '" data-active="' + String(!!sport.is_active) + '"><td class="table-primary-text">' + esc(sport.name) + '</td><td>' + esc(sport.description || "—") + '</td><td>' + courtStatus(sport.is_active) + '</td><td class="table-actions">' + actions + '</td></tr>';
       }).join("");
@@ -1713,7 +1716,7 @@
         var ownerLabel = dataMode === "demo" && editable ? "Demo session" : (venue.owner_id ? "Owner #" + venue.owner_id : "Owner unavailable");
         var actions = '<div class="table-action-group">' + detailButton("venues", venue.id, "Details");
         if (canManageDemo || (dataMode === "api" && authUser && canEditApiResource("venues"))) actions += '<div class="crud-actions">' + crudOpenButton("venues", venue.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("venues", venue.id) : "") + '</div>';
-        if (dataMode === "api" && authUser && authUser.role === "ADMIN") actions += '<div class="crud-actions">' + courtStatusActionButton("venues", venue) + '</div>';
+        if (dataMode === "api" && authUser && (authUser.role === "ADMIN" || authUser.role === "OWNER")) actions += '<div class="crud-actions">' + courtStatusActionButton("venues", venue) + '</div>';
         actions += '</div>';
         return '<article class="venue-card" data-registry-row data-kind="venues" data-search="' + esc((venue.name + " " + venue.address).toLowerCase()) + '" data-sport-ids="' + esc(linkedCourts.map(function (court) { return "|" + court.sport_id + "|"; }).join("")) + '" data-active="' + String(!!venue.is_active) + '"><div class="venue-cover"><span class="venue-cover-icon"><i class="bi bi-building"></i></span>' + courtStatus(venue.is_active) + '</div><div class="venue-body"><h3>' + esc(venue.name) + '</h3><p><i class="bi bi-geo-alt me-1"></i>' + esc(venue.address) + '</p><div class="venue-meta"><span><strong>' + linkedCourts.length + '</strong> courts</span><span>' + esc(sportNames.join(", ") || "No linked sports") + '</span></div><div class="detail-row"><span>Owner</span><strong>' + esc(ownerLabel) + '</strong></div><div class="registry-row-actions">' + actions + '</div></div></article>';
       }).join("");
@@ -1725,7 +1728,7 @@
         var searchText = [court.name, venue && venue.name, sport && sport.name].filter(Boolean).join(" ").toLowerCase();
         var actions = '<div class="table-action-group">' + detailButton("courts", court.id);
         if (canManageDemo || (dataMode === "api" && authUser && canEditApiResource("courts"))) actions += '<div class="crud-actions">' + crudOpenButton("courts", court.id, "Edit") + (dataMode === "demo" ? crudDeleteButton("courts", court.id) : "") + '</div>';
-        if (dataMode === "api" && authUser && authUser.role === "ADMIN") actions += '<div class="crud-actions">' + courtStatusActionButton("courts", court) + '</div>';
+        if (dataMode === "api" && authUser && (authUser.role === "ADMIN" || authUser.role === "OWNER")) actions += '<div class="crud-actions">' + courtStatusActionButton("courts", court) + '</div>';
         actions += '</div>';
         return '<tr data-registry-row data-kind="courts" data-search="' + esc(searchText) + '" data-venue-id="' + esc(court.venue_id) + '" data-sport-id="' + esc(court.sport_id) + '" data-active="' + String(!!court.is_active) + '"><td class="table-primary-text">' + esc(court.name) + '</td><td>' + esc(venue ? venue.name : "Venue #" + court.venue_id) + '</td><td>' + esc(sport ? sport.name : "Sport #" + court.sport_id) + '</td><td>' + formatPriceVnd(court.price_per_hour) + '</td><td>' + (dataMode === "demo" ? courtStatus(court.is_active) : statusBadge(court.status)) + '</td><td class="table-actions">' + actions + '</td></tr>';
       }).join("");
@@ -2698,12 +2701,23 @@
     });
   }
   function updateCourtStatus(resource, id, nextStatus) {
-    if (!authUser || authUser.role !== "ADMIN" || (resource !== "venues" && resource !== "courts")) return;
-    var basePath = resource === "venues" ? "/api/v1/admin/venues/" : "/api/v1/admin/courts/";
-    window.CourtApi.patch(basePath + encodeURIComponent(id) + "/status", { status: nextStatus }).then(function () {
+    if (!authUser || ["sports", "venues", "courts"].indexOf(resource) < 0) return Promise.reject(new Error("This account cannot change this resource status."));
+    var request;
+    if (resource === "sports") {
+      if (authUser.role !== "ADMIN") return Promise.reject(new Error("Only Admins can change Sport status."));
+      request = window.CourtApi.put("/api/v1/admin/sports/" + encodeURIComponent(id), { status: nextStatus });
+    } else if (authUser.role === "ADMIN") {
+      var adminPath = resource === "venues" ? "/api/v1/admin/venues/" : "/api/v1/admin/courts/";
+      request = window.CourtApi.patch(adminPath + encodeURIComponent(id) + "/status", { status: nextStatus });
+    } else if (authUser.role === "OWNER") {
+      var ownerPath = resource === "venues" ? "/api/v1/owner/venues/" : "/api/v1/owner/courts/";
+      request = window.CourtApi.put(ownerPath + encodeURIComponent(id), { status: nextStatus });
+    } else return Promise.reject(new Error("This account cannot change this resource status."));
+    return request.then(function (updated) {
+      if (!updated || updated.status !== nextStatus) throw new Error("Court Service did not confirm the requested status.");
       return loadCourtResources(true);
     }).then(function () {
-      toast((resource === "venues" ? "Venue" : "Court") + " status updated.");
+      toast((resource === "sports" ? "Sport" : resource === "venues" ? "Venue" : "Court") + " status updated.");
     }).catch(function (error) { toast(apiErrorText(error)); });
   }
   function deactivateDemoRecord(resource, id) {
@@ -2957,7 +2971,20 @@
     });
     document.querySelectorAll("[data-court-status-resource]").forEach(function (el) {
       el.addEventListener("click", function () {
-        if (!previewMode) updateCourtStatus(el.dataset.courtStatusResource, el.dataset.courtStatusId, el.dataset.courtStatusNext);
+        if (previewMode) return;
+        var resource = el.dataset.courtStatusResource;
+        var next = el.dataset.courtStatusNext;
+        var name = resource === "sports" ? "sport" : resource === "venues" ? "venue" : "court";
+        var deactivating = next !== "ACTIVE";
+        var description = deactivating
+          ? "This " + name + " will no longer be available for new bookings. Existing bookings and history will be preserved."
+          : "This " + name + " will become available for new bookings again.";
+        var title = next === "MAINTENANCE" ? "Set court to maintenance" : (deactivating ? "Deactivate " + name : "Reactivate " + name);
+        var confirmLabel = next === "MAINTENANCE" ? "Set maintenance" : (deactivating ? "Deactivate" : "Reactivate");
+        showActionConfirmation(title, description, confirmLabel, function () {
+          el.disabled = true;
+          updateCourtStatus(resource, el.dataset.courtStatusId, next).finally(function () { el.disabled = false; });
+        });
       });
     });
     document.querySelectorAll("[data-toast]").forEach(function (el) {

@@ -142,11 +142,119 @@ def test_admin_can_create_edit_deactivate_and_reactivate_sport(monkeypatch, tmp_
         engine.dispose()
 
 
+def test_admin_can_deactivate_and_reactivate_venue_and_court_without_deleting_them(monkeypatch, tmp_path):
+    client, factory, engine = make_client(monkeypatch, tmp_path)
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=8, name="Managed Venue", address="Local", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Managed Court", price_per_hour=150000, status="ACTIVE")
+            db.add(court)
+            db.commit()
+            venue_id, court_id = venue.id, court.id
+
+        deactivated_venue = client.patch(f"/api/v1/admin/venues/{venue_id}/status", json={"status": "INACTIVE"})
+        assert deactivated_venue.status_code == 200
+        assert deactivated_venue.json()["status"] == "INACTIVE"
+        assert all(item["id"] != venue_id for item in client.get("/api/v1/venues").json())
+        assert client.patch(f"/api/v1/admin/venues/{venue_id}/status", json={"status": "ACTIVE"}).json()["status"] == "ACTIVE"
+        assert client.patch(f"/api/v1/admin/venues/{venue_id}/status", json={"status": "DELETED"}).status_code == 400
+
+        deactivated_court = client.patch(f"/api/v1/admin/courts/{court_id}/status", json={"status": "MAINTENANCE"})
+        assert deactivated_court.status_code == 200
+        assert deactivated_court.json()["status"] == "MAINTENANCE"
+        active_venue = client.get(f"/api/v1/venues/{venue_id}/courts")
+        assert active_venue.status_code == 200
+        assert all(item["id"] != court_id for item in active_venue.json()["courts"])
+        assert client.patch(f"/api/v1/admin/courts/{court_id}/status", json={"status": "ACTIVE"}).json()["status"] == "ACTIVE"
+        with factory() as db:
+            assert db.get(Venue, venue_id) is not None
+            assert db.get(Court, court_id) is not None
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_status_routes_reject_wrong_roles_and_missing_resources(monkeypatch, tmp_path):
+    owner_path = tmp_path / "owner"
+    owner_path.mkdir()
+    owner_client, _factory, owner_engine = make_client(monkeypatch, owner_path, role="OWNER")
+    try:
+        assert owner_client.patch("/api/v1/admin/venues/999/status", json={"status": "INACTIVE"}).status_code == 403
+        assert owner_client.patch("/api/v1/admin/courts/999/status", json={"status": "MAINTENANCE"}).status_code == 403
+        assert owner_client.put("/api/v1/owner/venues/999", json={"status": "INACTIVE"}).status_code == 404
+    finally:
+        owner_client.close()
+        owner_engine.dispose()
+
+    customer_path = tmp_path / "customer"
+    customer_path.mkdir()
+    customer_client, _factory, customer_engine = make_client(monkeypatch, customer_path, role="CUSTOMER")
+    try:
+        assert customer_client.put("/api/v1/owner/venues/999", json={"status": "INACTIVE"}).status_code == 403
+    finally:
+        customer_client.close()
+        customer_engine.dispose()
+
+    admin_path = tmp_path / "admin"
+    admin_path.mkdir()
+    admin_client, _factory, admin_engine = make_client(monkeypatch, admin_path)
+    try:
+        assert admin_client.patch("/api/v1/admin/venues/999/status", json={"status": "INACTIVE"}).status_code == 404
+        assert admin_client.patch("/api/v1/admin/courts/999/status", json={"status": "MAINTENANCE"}).status_code == 404
+    finally:
+        admin_client.close()
+        admin_engine.dispose()
+
+
 def test_owner_cannot_create_sport(monkeypatch, tmp_path):
     client, _factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
     try:
         response = client.post("/api/v1/admin/sports", json={"name": "Badminton"})
         assert response.status_code == 403
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_can_deactivate_and_reactivate_only_owned_venue_and_court(monkeypatch, tmp_path):
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        with factory() as db:
+            own_venue = Venue(owner_id=1, name="Owner Venue", address="Local", status="ACTIVE")
+            other_venue = Venue(owner_id=2, name="Other Venue", address="Elsewhere", status="ACTIVE")
+            db.add_all([own_venue, other_venue])
+            db.flush()
+            own_court = Court(venue_id=own_venue.id, sport_category_id=1, name="Owner Court", price_per_hour=100000, status="ACTIVE")
+            other_court = Court(venue_id=other_venue.id, sport_category_id=1, name="Other Court", price_per_hour=100000, status="ACTIVE")
+            db.add_all([own_court, other_court])
+            db.commit()
+            own_venue_id, other_venue_id = own_venue.id, other_venue.id
+            own_court_id, other_court_id = own_court.id, other_court.id
+
+        deactivated_venue = client.put(f"/api/v1/owner/venues/{own_venue_id}", json={"status": "INACTIVE"})
+        assert deactivated_venue.status_code == 200
+        assert deactivated_venue.json()["status"] == "INACTIVE"
+        assert all(item["id"] != own_venue_id for item in client.get("/api/v1/venues").json())
+        reactivated_venue = client.put(f"/api/v1/owner/venues/{own_venue_id}", json={"status": "ACTIVE"})
+        assert reactivated_venue.status_code == 200
+
+        deactivated_court = client.put(f"/api/v1/owner/courts/{own_court_id}", json={"status": "MAINTENANCE"})
+        assert deactivated_court.status_code == 200
+        assert deactivated_court.json()["status"] == "MAINTENANCE"
+        public_venue = client.get(f"/api/v1/venues/{own_venue_id}/courts")
+        assert public_venue.status_code == 200
+        assert all(item["id"] != own_court_id for item in public_venue.json()["courts"])
+        reactivated_court = client.put(f"/api/v1/owner/courts/{own_court_id}", json={"status": "ACTIVE"})
+        assert reactivated_court.status_code == 200
+
+        assert client.put(f"/api/v1/owner/venues/{other_venue_id}", json={"status": "INACTIVE"}).status_code == 403
+        assert client.put(f"/api/v1/owner/courts/{other_court_id}", json={"status": "MAINTENANCE"}).status_code == 403
+        # Status changes preserve the records and historical references; these routes never delete rows.
+        with factory() as db:
+            assert db.get(Venue, own_venue_id) is not None
+            assert db.get(Court, own_court_id) is not None
     finally:
         client.close()
         engine.dispose()
