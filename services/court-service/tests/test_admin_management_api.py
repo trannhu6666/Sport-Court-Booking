@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.models import Court, CourtMedia, SportCategory, TimeSlot, Venue
-from app.routers import admin, owner
+from app.routers import admin, owner, public
 from app.security import get_current_user
 
 
@@ -35,6 +35,7 @@ def make_client(monkeypatch, tmp_path, role="ADMIN"):
             session.close()
 
     app = FastAPI()
+    app.include_router(public.router)
     app.include_router(admin.router)
     app.include_router(owner.router)
     app.dependency_overrides[get_db] = override_db
@@ -108,6 +109,43 @@ def test_owner_cannot_call_admin_create_venue(monkeypatch, tmp_path):
     client, _factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
     try:
         response = client.post("/api/v1/admin/venues", json={"owner_id": 8, "name": "No", "address": "Access", "status": "ACTIVE"})
+        assert response.status_code == 403
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_admin_can_create_edit_deactivate_and_reactivate_sport(monkeypatch, tmp_path):
+    client, _factory, engine = make_client(monkeypatch, tmp_path)
+    try:
+        created = client.post("/api/v1/admin/sports", json={"name": "Badminton", "status": "ACTIVE"})
+        assert created.status_code == 201, created.text
+        sport_id = created.json()["id"]
+        assert created.json()["status"] == "ACTIVE"
+
+        duplicate = client.post("/api/v1/admin/sports", json={"name": "badminton"})
+        assert duplicate.status_code == 409
+
+        deactivated = client.put(f"/api/v1/admin/sports/{sport_id}", json={"status": "INACTIVE"})
+        assert deactivated.status_code == 200
+        assert deactivated.json()["status"] == "INACTIVE"
+        public_sports = client.get("/api/v1/sports")
+        assert public_sports.status_code == 200
+        assert all(item["id"] != sport_id for item in public_sports.json())
+
+        reactivated = client.put(f"/api/v1/admin/sports/{sport_id}", json={"status": "ACTIVE"})
+        assert reactivated.status_code == 200
+        assert reactivated.json()["status"] == "ACTIVE"
+        assert any(item["id"] == sport_id for item in client.get("/api/v1/sports").json())
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_cannot_create_sport(monkeypatch, tmp_path):
+    client, _factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        response = client.post("/api/v1/admin/sports", json={"name": "Badminton"})
         assert response.status_code == 403
     finally:
         client.close()

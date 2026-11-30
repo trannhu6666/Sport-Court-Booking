@@ -48,7 +48,7 @@ def test_demo_seed_password_hashes_match_auth_password_verifier():
     seed_path = Path(__file__).resolve().parents[3] / "database" / "seeds" / "auth_demo.sql"
     seed_sql = seed_path.read_text(encoding="utf-8")
     rows = re.findall(
-        r"\('([^']+)',\s*'([^']+)',\s*NULL,\s*'([0-9a-f]{32})',\s*'([0-9a-f]{64})',\s*'(ADMIN|OWNER|CUSTOMER)'",
+        r"\('([^']+)',\s*'([^']+)',\s*(?:NULL|'[^']*'),\s*'([0-9a-f]{32})',\s*'([0-9a-f]{64})',\s*'(ADMIN|OWNER|CUSTOMER)'",
         seed_sql,
     )
 
