@@ -8,9 +8,6 @@
   --line: #e5ebe6;
   --card-shadow: 0 8px 24px rgba(26, 49, 36, .045);
 }
-.management-password-field { position: relative; display: block; min-width: 0; }
-.management-password-field .form-control { width: 100%; min-width: 0; padding-right: 54px; }
-.management-password-field .btn { position: absolute; top: 50%; right: 6px; display: inline-flex; width: 36px; min-width: 36px; min-height: 34px; align-items: center; justify-content: center; margin: 0; padding: 4px; transform: translateY(-50%); }
 .admin-data-table { min-width: 760px; }
 .admin-data-table > :not(caption) > * > * { padding: 12px 15px; }
 .admin-data-table td { white-space: nowrap; }

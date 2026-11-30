@@ -53,13 +53,10 @@ test("Admin Revenue exposes Refresh and Export in the heading without print or V
   assert.doesNotMatch(page, /data-admin-revenue-print|>Print report|>View report/);
 });
 
-test("Management login password toggle is accessible and cannot submit the form", () => {
-  assert.match(app, /data-password-toggle aria-label="Show password" aria-pressed="false"/);
-  assert.match(app, /passwordToggle\.addEventListener\("click"/);
-  assert.match(app, /type="button" data-password-toggle/);
-  assert.match(app, /passwordInput\.type = visible \? "text" : "password"/);
-  assert.match(css, /\.management-password-field \{ position: relative/);
-  assert.match(css, /\.management-password-field \.btn \{ position: absolute; top: 50%/);
+test("Management login keeps a standard password field without a visibility toggle", () => {
+  assert.match(app, /id="login-password" type="password" autocomplete="current-password"/);
+  assert.doesNotMatch(app, /data-password-toggle|Show password|Hide password|bi-eye/);
+  assert.doesNotMatch(css, /management-password-field/);
 });
 
 test("Management controls retain visible button boundaries including icon-only and mode buttons", () => {

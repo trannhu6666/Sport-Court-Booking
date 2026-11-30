@@ -970,7 +970,7 @@
       '<section class="login-form-side"><form class="login-card" id="login-form" novalidate><p class="eyebrow">Welcome back</p><h2>Sign in to your account</h2><p>Access your management workspace.</p>' +
       '<div class="login-mode-note" role="status">Sign in with your account. Your role opens the matching workspace.</div>' +
       '<label class="form-label" for="login-email">Email address</label><input class="form-control" id="login-email" type="email" autocomplete="username" value="' + esc(loginEmailValue) + '" placeholder="name@example.com" ' + (isApiMode ? "required" : "") + '>' +
-      '<label class="form-label" for="login-password">Password</label><div class="management-password-field"><input class="form-control" id="login-password" type="password" autocomplete="current-password" ' + (isApiMode ? "required" : "") + ' placeholder="' + (isApiMode ? "Enter your password" : "Optional in Demo Mode") + '><button class="btn btn-outline-secondary" type="button" data-password-toggle aria-label="Show password" aria-pressed="false"><i class="bi bi-eye" aria-hidden="true"></i></button></div>' +
+      '<label class="form-label" for="login-password">Password</label><input class="form-control" id="login-password" type="password" autocomplete="current-password" ' + (isApiMode ? "required" : "") + ' placeholder="' + (isApiMode ? "Enter your password" : "Optional in Demo Mode") + '">' +
       '<button class="btn btn-success w-100" type="submit" data-login-submit>' + (isApiMode ? 'Sign in' : 'Open workspace') + ' <i class="bi bi-arrow-right ms-1"></i></button>' +
       (authMessage ? '<div class="alert alert-danger mt-3" role="alert">' + esc(authMessage) + '</div>' : '') +
       '<div class="login-footnote">' + (isApiMode ? 'Your sign-in stays in the live workspace.' : 'Sample data stays separate from your account.') + '</div></form></section></main>';
@@ -985,15 +985,6 @@
     });
     var emailInput = document.getElementById("login-email");
     emailInput.addEventListener("input", function () { loginEmailValue = emailInput.value; });
-    var passwordToggle = document.querySelector("[data-password-toggle]");
-    if (passwordToggle) passwordToggle.addEventListener("click", function () {
-      var passwordInput = document.getElementById("login-password");
-      var visible = passwordInput.type === "password";
-      passwordInput.type = visible ? "text" : "password";
-      passwordToggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
-      passwordToggle.setAttribute("aria-pressed", String(visible));
-      passwordToggle.innerHTML = '<i class="bi ' + (visible ? "bi-eye-slash" : "bi-eye") + '" aria-hidden="true"></i>';
-    });
     var workspaceInput = document.getElementById("login-workspace");
     if (workspaceInput) workspaceInput.addEventListener("change", function () { loginWorkspace = workspaceInput.value; });
     document.getElementById("login-form").addEventListener("submit", function (event) {
