@@ -39,3 +39,20 @@ test("Admin booking filters use the verified Booking endpoint query fields", asy
   assert.equal(requested, "/api/v1/admin/bookings?offset=25&limit=26&q=BK-9&status=CONFIRMED&date_from=2030-01-01&date_to=2030-01-02");
   assert.equal(page.has_next, false);
 });
+
+test("Admin Owner names are fetched through the role-protected Owner directory with pagination", async () => {
+  const requested = [];
+  const api = loadAdminApi(async (path) => {
+    requested.push(path);
+    if (path.endsWith("offset=0&limit=100")) {
+      return Array.from({ length: 100 }, (_, index) => ({ id: index + 1, full_name: "Owner " + (index + 1) }));
+    }
+    return [{ id: 101, full_name: "Owner 101" }];
+  });
+
+  const owners = await api.listOwners();
+
+  assert.deepEqual(requested, ["/api/v1/admin/owners?offset=0&limit=100", "/api/v1/admin/owners?offset=100&limit=100"]);
+  assert.equal(owners.length, 101);
+  assert.equal(owners[100].full_name, "Owner 101");
+});

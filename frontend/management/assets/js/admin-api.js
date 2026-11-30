@@ -35,6 +35,15 @@
       return { items: current, page: Number(f.page) || 1, page_size: size, has_next: hasNext };
     });
   }
+  function listOwners(offset, collected) {
+    var start = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+    var rows = collected || [];
+    return window.CourtApi.get("/api/v1/admin/owners?" + query({ offset: start, limit: 100 })).then(function (page) {
+      if (!Array.isArray(page)) throw new Error("Auth Service returned an unexpected Owner list response.");
+      var all = rows.concat(page);
+      return page.length === 100 ? listOwners(start + page.length, all) : all;
+    });
+  }
   window.AdminManagementApi = {
     listUsers: function (filters) {
       var f = filters || {};
@@ -65,6 +74,7 @@
       });
     },
     getUser: function (id) { return window.CourtApi.get("/api/v1/admin/users/" + encodeURIComponent(id)); },
+    listOwners: function () { return listOwners(0, []); },
     setUserActive: function (id, active) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/status", { is_active: !!active }); },
     setUserRole: function (id, role) { return window.CourtApi.patch("/api/v1/admin/users/" + encodeURIComponent(id) + "/role", { role: role }); },
     listBookings: listBookings,

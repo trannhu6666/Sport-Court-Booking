@@ -8,6 +8,25 @@
   --line: #e5ebe6;
   --card-shadow: 0 8px 24px rgba(26, 49, 36, .045);
 }
+.management-password-field { display: flex; min-width: 0; gap: 8px; }
+.management-password-field .form-control { min-width: 0; flex: 1 1 auto; }
+.management-password-field .btn { display: inline-flex; width: 48px; min-width: 48px; min-height: 46px; flex: 0 0 48px; align-items: center; justify-content: center; border-width: 1px; padding: 6px; }
+.admin-data-table { min-width: 760px; }
+.admin-data-table > :not(caption) > * > * { padding: 12px 15px; }
+.admin-data-table td { white-space: nowrap; }
+.admin-data-table td:nth-child(4) { min-width: 150px; white-space: normal; }
+.admin-user-actions { max-width: 380px; flex-wrap: wrap; justify-content: flex-start; }
+.admin-user-actions .form-select { width: 132px; min-width: 132px; flex: 0 0 132px; }
+.admin-booking-filter-toolbar #admin-booking-q { flex: 1 1 280px; min-width: min(280px, 100%); }
+.owner-overdue-table .table-action-group { flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .admin-user-actions { max-width: 280px; }
+  .admin-user-actions .form-select { width: 120px; min-width: 120px; flex-basis: 120px; }
+}
+@media (max-width: 600px) {
+  .admin-user-actions { max-width: 100%; }
+  .admin-user-actions .btn { min-height: 36px; }
+}
 * { box-sizing: border-box; }
 body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--canvas); color: var(--ink); font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px; }
 button, input, select { font: inherit; }
