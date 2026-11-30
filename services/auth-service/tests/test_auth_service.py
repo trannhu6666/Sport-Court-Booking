@@ -1,4 +1,5 @@
 import sys
+import re
 from pathlib import Path
 
 import jwt
@@ -41,6 +42,28 @@ def login(client, email, password):
 
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_demo_seed_password_hashes_match_auth_password_verifier():
+    seed_path = Path(__file__).resolve().parents[3] / "database" / "seeds" / "auth_demo.sql"
+    seed_sql = seed_path.read_text(encoding="utf-8")
+    rows = re.findall(
+        r"\('([^']+)',\s*'([^']+)',\s*NULL,\s*'([0-9a-f]{32})',\s*'([0-9a-f]{64})',\s*'(ADMIN|OWNER|CUSTOMER)'",
+        seed_sql,
+    )
+
+    assert len(rows) == 6
+    expected_roles = {
+        "admin@courtbook.com": "ADMIN",
+        "owner@courtbook.com": "OWNER",
+        "owner2@courtbook.com": "OWNER",
+        "customer@courtbook.com": "CUSTOMER",
+        "customer2@courtbook.com": "CUSTOMER",
+        "customer3@courtbook.com": "CUSTOMER",
+    }
+    assert {email: role for _, email, _, _, role in rows} == expected_roles
+    assert all(auth_main.verify_password("password123", salt, digest) for _, _, salt, digest, _ in rows)
+    assert all(not auth_main.verify_password("pasword123", salt, digest) for _, _, salt, digest, _ in rows)
 
 
 def stub_google_credential(monkeypatch, claims):

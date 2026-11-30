@@ -167,6 +167,40 @@ def test_owner_can_edit_only_an_available_slot_in_their_venue(monkeypatch, tmp_p
         engine.dispose()
 
 
+def test_owner_cannot_generate_or_move_slots_to_a_past_date(monkeypatch, tmp_path):
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    try:
+        today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+        past_date = today - timedelta(days=1)
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.flush()
+            slot = TimeSlot(court_id=court.id, slot_date=today, start_time=time(8), end_time=time(9), status="AVAILABLE", version=1)
+            db.add(slot)
+            db.commit()
+            court_id, slot_id = court.id, slot.id
+
+        created = client.post(f"/api/v1/owner/courts/{court_id}/slots", json={
+            "slot_date": past_date.isoformat(), "slots": [{"start_time": "10:00:00", "end_time": "11:00:00"}]
+        })
+        moved = client.put(f"/api/v1/owner/slots/{slot_id}", json={
+            "slot_date": past_date.isoformat(), "start_time": "10:00:00", "end_time": "11:00:00"
+        })
+
+        assert created.status_code == 400
+        assert moved.status_code == 400
+    finally:
+        client.close()
+        engine.dispose()
+
+
 def test_owner_image_upload_persists_only_cloudinary_secure_url_and_replaces_primary(monkeypatch, tmp_path):
     from app.routers import owner
 
@@ -271,6 +305,88 @@ def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(mo
         assert missing_secure_url.status_code == 502
         with factory() as db:
             assert db.query(CourtMedia).count() == 0
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_venue_image_upload_saves_and_returns_cloudinary_image(monkeypatch, tmp_path):
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    uploads = []
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda _stream, **kwargs: uploads.append(kwargs) or {
+        "secure_url": "https://res.cloudinary.com/test-cloud/image/upload/venue.png"
+    })
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.commit()
+            venue_id = venue.id
+
+        image = b"\x89PNG\r\n\x1a\n" + b"valid-image-content"
+        response = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("venue.png", image, "image/png")},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["image_url"] == "https://res.cloudinary.com/test-cloud/image/upload/venue.png"
+        assert uploads[0]["folder"] == "soa_venues"
+        assert uploads[0]["resource_type"] == "image"
+        with factory() as db:
+            assert db.get(Venue, venue_id).image_url == response.json()["image_url"]
+        assert client.get("/api/v1/owner/venues").json()[0]["image_url"] == response.json()["image_url"]
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_owner_venue_image_upload_checks_ownership_signature_and_cloudinary_configuration(monkeypatch, tmp_path):
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="", CLOUDINARY_API_KEY="", CLOUDINARY_API_SECRET="", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    uploads = []
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda *_args, **_kwargs: uploads.append(True))
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=2, name="Other Owner Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.commit()
+            venue_id = venue.id
+
+        invalid = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("fake.png", b"not-an-image", "image/png")},
+        )
+        assert invalid.status_code == 403
+        with factory() as db:
+            db.query(Venue).filter(Venue.id == venue_id).update({"owner_id": 1})
+            db.commit()
+
+        invalid = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("fake.png", b"not-an-image", "image/png")},
+        )
+        assert invalid.status_code == 400
+        mismatched = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("venue.gif", b"\x89PNG\r\n\x1a\nvalid-image", "image/gif")},
+        )
+        assert mismatched.status_code == 400
+        configured_missing = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("venue.png", b"\x89PNG\r\n\x1a\nvalid-image", "image/png")},
+        )
+        assert configured_missing.status_code == 500
+        assert uploads == []
+        with factory() as db:
+            assert db.get(Venue, venue_id).image_url is None
     finally:
         client.close()
         engine.dispose()

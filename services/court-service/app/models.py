@@ -38,6 +38,7 @@ class Venue(Base):
     name = Column(String(100), nullable=False)
     status = Column(String(20), nullable=False, default="ACTIVE")
     address = Column(String(255), nullable=False)
+    image_url = Column(String(500), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(
         DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow

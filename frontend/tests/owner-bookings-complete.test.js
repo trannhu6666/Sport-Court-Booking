@@ -49,3 +49,67 @@ test("Owner revenue uses Payment totals and restricts its transaction pages to s
   assert.equal(requests[0], "/api/v1/payments/owner/revenue?venue_id=3&date_from=2026-11-01&date_to=2026-11-30");
   assert.equal(requests[1], "/api/v1/payments/owner/list?venue_id=3&date_from=2026-11-01&date_to=2026-11-30&status=SUCCESS&offset=50&limit=51");
 });
+
+test("Owner and Admin revenue offer CSV export from verified successful Payment records", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /data-owner-revenue-export/);
+  assert.match(app, /data-admin-revenue-export/);
+  assert.match(app, /fetchOwnerRevenueExport\(range\)/);
+  assert.match(app, /payment\.status === "SUCCESS" && payment\.paid_at && paymentAmountMinor\(payment\.amount\) !== null/);
+  assert.match(app, /function csvCell\(value\)/);
+  assert.match(app, /text\.replace\(\/"\/g, '\"\"'\)/);
+});
+
+test("Owner revenue venue filter is populated from the authenticated Owner venue API", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /CourtApi\.get\("\/api\/v1\/owner\/venues"\)/);
+  assert.match(app, />All venues</);
+  assert.doesNotMatch(app, /placeholder="Venue ID you manage"/);
+});
+
+test("Owner QR check-in uses venue names and never asks for a manually entered venue ID", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /owner-checkin-venue/);
+  assert.doesNotMatch(app, /owner-venue-id|Managed venue ID/);
+  assert.match(app, /courtScreens = .*"qr-checkin"/);
+  assert.match(app, /OwnerCheckinApi\.checkIn\(qrToken, venueId\.value\)/);
+});
+
+test("Owner booking page provides a walk-in modal and server-driven filters without Apply", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  const toolbar = app.match(/var apiToolbar = ([^\n]+)/);
+  assert.ok(toolbar);
+  assert.doesNotMatch(toolbar[1], />Apply</);
+  assert.match(app, /data-walkin-open/);
+  assert.match(app, /data-walkin-modal/);
+  assert.match(app, /calendarPickerMarkup\("owner-booking-from"/);
+  assert.match(app, /calendarPickerMarkup\("owner-booking-to"/);
+  assert.match(app, /window\.OwnerBookingsApi\.payment\(booking\.id\)/);
+  assert.match(app, /<th>Payment<\/th><th>Booking status<\/th>/);
+});
+
+test("Owner Court form shows persisted media upload on create and edit and keeps retry state", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /court-media-manager/);
+  assert.match(app, /data-court-media-file/);
+  assert.match(app, /courtMediaToUpload/);
+  assert.match(app, /uploadCourtMedia\(savedRecord\.id, courtMediaToUpload, courtMediaPrimary\)/);
+  assert.match(app, /selected file is retained so you can retry/);
+});
+
+test("Owner booking table keeps contact text compact and shows full ID in details", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /booking-contact-cell/);
+  assert.match(app, /\["Booking ID", booking\.id\]/);
+  assert.doesNotMatch(app, /<small class="d-block text-secondary">#' \+ esc\(booking\.id\)/);
+});
+
+test("Owner revenue exports all pages for All venues, shares the Schedule calendar, and has no Print action", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /function fetchOwnerRevenueExport\(range\)/);
+  assert.match(app, /revenueSummaryFilters\.venue_id === "all"/);
+  assert.match(app, /data-owner-revenue-refresh/);
+  assert.doesNotMatch(app, /data-owner-revenue-print/);
+  assert.match(app, /calendarPickerMarkup\("owner-revenue-from"/);
+  assert.match(app, /calendarPickerMarkup\("owner-revenue-to"/);
+});

@@ -5,7 +5,7 @@
     var token = String(qrToken || "").trim();
     if (!token) return Promise.reject(new Error("Enter a QR token to continue."));
     var id = Number(venueId);
-    if (!Number.isInteger(id) || id <= 0) return Promise.reject(new Error("Enter the venue ID you manage before checking in."));
+    if (!Number.isInteger(id) || id <= 0) return Promise.reject(new Error("Select one of your venues before checking in."));
     return window.CourtApi.post("/api/v1/owner/check-ins", { qr_token: token, venue_id: id });
   }
 

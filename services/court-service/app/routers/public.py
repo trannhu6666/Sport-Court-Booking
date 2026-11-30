@@ -83,6 +83,7 @@ def search_venues(
                 name=venue.name,
                 status=venue.status,
                 address=venue.address,
+                image_url=venue.image_url,
                 created_at=venue.created_at,
                 updated_at=venue.updated_at,
                 courts=[serialize_court(c) for c in active_courts],
@@ -115,6 +116,7 @@ def get_venue_courts(venue_id: int, db: Session = Depends(get_db)):
         name=venue.name,
         status=venue.status,
         address=venue.address,
+        image_url=venue.image_url,
         created_at=venue.created_at,
         updated_at=venue.updated_at,
         courts=[serialize_court(c) for c in venue.courts],
@@ -127,12 +129,6 @@ def get_court_slots(
     target_date: date = Query(..., alias="date"),
     db: Session = Depends(get_db),
 ):
-    if target_date < datetime.now(VN_TZ).date():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot query time slots for a past date",
-        )
-
     court = (
         db.query(Court)
         .join(Venue, Court.venue_id == Venue.id)

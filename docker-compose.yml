@@ -1,7 +1,8 @@
+name: ${COMPOSE_PROJECT_NAME:-sport-court-booking}
+
 services:
   auth-db:
     image: mysql:8.0
-    container_name: soa-auth-db
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
@@ -19,7 +20,6 @@ services:
 
   court-db:
     image: mysql:8.0
-    container_name: soa-court-db
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
@@ -37,7 +37,6 @@ services:
 
   booking-db:
     image: mysql:8.0
-    container_name: soa-booking-db
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
@@ -55,7 +54,6 @@ services:
 
   payment-db:
     image: mysql:8.0
-    container_name: soa-payment-db
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
@@ -93,10 +91,27 @@ services:
         condition: service_healthy
     restart: "no"
 
+  demo-seed:
+    image: mysql:8.0
+    entrypoint: ["/bin/sh", "/database/seed_demo.sh"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
+      AUTH_DB_NAME: ${AUTH_DB_NAME}
+      COURT_DB_NAME: ${COURT_DB_NAME}
+    volumes:
+      - ./database:/database:ro
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      court-db:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+    restart: "no"
+
   auth-service:
     build:
       context: ./services/auth-service
-    container_name: soa-auth-service
     restart: unless-stopped
     environment:
       DATABASE_URL: mysql+pymysql://${AUTH_DB_USER}:${AUTH_DB_PASSWORD}@auth-db:3306/${AUTH_DB_NAME}
@@ -111,11 +126,13 @@ services:
       AUTH_SEED_ADMIN_PASSWORD: ${AUTH_SEED_ADMIN_PASSWORD:-}
       AUTH_SEED_ADMIN_NAME: ${AUTH_SEED_ADMIN_NAME:-System Administrator}
     ports:
-      - "8001:8001"
+      - "${AUTH_HOST_PORT:-8001}:8001"
     depends_on:
       auth-db:
         condition: service_healthy
       db-migrations:
+        condition: service_completed_successfully
+      demo-seed:
         condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')" ]
@@ -127,7 +144,6 @@ services:
   court-service:
     build:
       context: ./services/court-service
-    container_name: soa-court-service
     restart: unless-stopped
     environment:
       TZ: Asia/Ho_Chi_Minh
@@ -142,13 +158,15 @@ services:
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
     ports:
-      - "8002:8002"
+      - "${COURT_HOST_PORT:-8002}:8002"
     volumes:
       - court_uploads_data:/app/uploads
     depends_on:
       court-db:
         condition: service_healthy
       db-migrations:
+        condition: service_completed_successfully
+      demo-seed:
         condition: service_completed_successfully
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')" ]
@@ -159,7 +177,6 @@ services:
   booking-service:
     build:
       context: ./services/booking-service
-    container_name: soa-booking-service
     restart: unless-stopped
     environment:
       DATABASE_URL: mysql+pymysql://${BOOKING_DB_USER}:${BOOKING_DB_PASSWORD}@booking-db:3306/${BOOKING_DB_NAME}
@@ -170,14 +187,14 @@ services:
       COURT_SERVICE_URL: ${COURT_SERVICE_URL:-http://court-service:8002}
       PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:-http://payment-service:8004}
       AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://auth-service:8001}
-      BOOKING_SMTP_HOST: ${BOOKING_SMTP_HOST:-}
-      BOOKING_SMTP_PORT: ${BOOKING_SMTP_PORT:-587}
+      BOOKING_SMTP_HOST: ${BOOKING_SMTP_HOST:-mailpit}
+      BOOKING_SMTP_PORT: ${BOOKING_SMTP_PORT:-1025}
       BOOKING_SMTP_USERNAME: ${BOOKING_SMTP_USERNAME:-}
       BOOKING_SMTP_APP_PASSWORD: ${BOOKING_SMTP_APP_PASSWORD:-}
-      BOOKING_SMTP_FROM: ${BOOKING_SMTP_FROM:-}
-      BOOKING_SMTP_STARTTLS: ${BOOKING_SMTP_STARTTLS:-true}
+      BOOKING_SMTP_FROM: ${BOOKING_SMTP_FROM:-no-reply@sport-court.local}
+      BOOKING_SMTP_STARTTLS: ${BOOKING_SMTP_STARTTLS:-false}
     ports:
-      - "8003:8003"
+      - "${BOOKING_HOST_PORT:-8003}:8003"
     depends_on:
       booking-db:
         condition: service_healthy
@@ -195,7 +212,6 @@ services:
   payment-service:
     build:
       context: ./services/payment-service
-    container_name: soa-payment-service
     restart: unless-stopped
     environment:
       DATABASE_URL: mysql+pymysql://${PAYMENT_DB_USER}:${PAYMENT_DB_PASSWORD}@payment-db:3306/${PAYMENT_DB_NAME}
@@ -211,7 +227,7 @@ services:
       VNPAY_IPN_URL: ${VNPAY_IPN_URL:-}
       VNPAY_FRONTEND_RETURN_URL: ${VNPAY_FRONTEND_RETURN_URL:-}
     ports:
-      - "8004:8004"
+      - "${PAYMENT_HOST_PORT:-8004}:8004"
     depends_on:
       payment-db:
         condition: service_healthy
@@ -228,10 +244,9 @@ services:
 
   nginx-gateway:
     image: nginx:1.27-alpine
-    container_name: soa-nginx-gateway
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "${GATEWAY_HOST_PORT:-8080}:8080"
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./frontend:/usr/share/nginx/html:ro
@@ -249,6 +264,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 5s
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_HOST_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_HOST_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
       start_period: 5s
 
 volumes:

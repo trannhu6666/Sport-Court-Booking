@@ -30,3 +30,37 @@ test("Court media upload uses the authenticated Gateway and lets the browser set
   assert.equal(captured.options.headers["Content-Type"], undefined);
   assert.deepEqual(captured.options.body.values, [["file", file], ["is_primary", "true"]]);
 });
+
+test("Venue image upload uses the Owner Gateway route and requires a confirmed HTTPS URL", async () => {
+  let captured;
+  class FormDataMock { constructor() { this.values = []; } append(key, value) { this.values.push([key, value]); } }
+  const window = {
+    ManagementConfig: { gatewayBasePath: "" }, FormData: FormDataMock,
+    AUTH: { getAccessToken: () => "owner-token", setSession() {}, clearSession() {}, hasAccessToken: () => true },
+    fetch: async (url, options) => {
+      captured = { url, options };
+      return { status: 200, ok: true, statusText: "OK", json: async () => ({ id: 12, image_url: "https://res.cloudinary.com/demo/image/upload/venue.png" }) };
+    }
+  };
+  vm.runInNewContext(fs.readFileSync("frontend/management/assets/js/api.js", "utf8"), { window, URLSearchParams, encodeURIComponent });
+  const file = { name: "venue.png" };
+
+  const result = await window.CourtApi.uploadVenueImage(12, file);
+
+  assert.equal(result.image_url, "https://res.cloudinary.com/demo/image/upload/venue.png");
+  assert.equal(captured.url, "/api/v1/owner/venues/12/image");
+  assert.equal(captured.options.headers.Authorization, "Bearer owner-token");
+  assert.equal(captured.options.headers["Content-Type"], undefined);
+  assert.deepEqual(captured.options.body.values, [["file", file]]);
+});
+
+test("Venue image upload rejects an unconfirmed or non-secure response", async () => {
+  const window = {
+    ManagementConfig: { gatewayBasePath: "" }, FormData: class { append() {} },
+    AUTH: { getAccessToken: () => "owner-token", setSession() {}, clearSession() {}, hasAccessToken: () => true },
+    fetch: async () => ({ status: 200, ok: true, statusText: "OK", json: async () => ({ id: 12, image_url: "http://example.test/image.png" }) })
+  };
+  vm.runInNewContext(fs.readFileSync("frontend/management/assets/js/api.js", "utf8"), { window, URLSearchParams, encodeURIComponent });
+
+  await assert.rejects(window.CourtApi.uploadVenueImage(12, { name: "venue.png" }), /did not confirm the saved Venue image/);
+});

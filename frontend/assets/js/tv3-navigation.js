@@ -116,7 +116,7 @@
     '<button class="cb-customer-menu-toggle" type="button" aria-controls="cb-customer-navigation" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button>' +
     '<nav id="cb-customer-navigation" class="collapse cb-customer-links d-md-flex" aria-label="Customer navigation">' + links.map(function (item) {
       return '<a class="cb-nav-link ' + (item[3] ? "active" : "") + '" href="' + item[1] + '"' + (item[3] ? ' aria-current="page"' : "") + '><i class="bi ' + item[2] + ' me-1"></i>' + item[0] + '</a>';
-    }).join("") + '</nav><span class="cb-nav-account"><i class="bi bi-shield-lock me-1"></i>Customer account</span></div></div>';
+    }).join("") + '</nav></div></div>';
   header.querySelectorAll(".cb-customer-links a").forEach(function (link) {
     link.addEventListener("click", function () {
       var nav = header.querySelector("#cb-customer-navigation");

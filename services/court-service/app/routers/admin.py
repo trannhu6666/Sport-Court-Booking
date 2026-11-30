@@ -73,6 +73,7 @@ def admin_list_all_venues(
             name=v.name,
             status=v.status,
             address=v.address,
+            image_url=v.image_url,
             created_at=v.created_at,
             updated_at=v.updated_at,
             courts=[serialize_court(c) for c in v.courts],
@@ -122,7 +123,7 @@ def admin_update_venue(
     ).filter(Venue.id == venue_id).first()
     return VenueOut(
         id=refreshed.id, owner_id=refreshed.owner_id, name=refreshed.name, status=refreshed.status,
-        address=refreshed.address, created_at=refreshed.created_at, updated_at=refreshed.updated_at,
+        address=refreshed.address, image_url=refreshed.image_url, created_at=refreshed.created_at, updated_at=refreshed.updated_at,
         courts=[serialize_court(court) for court in refreshed.courts],
     )
 
@@ -215,6 +216,7 @@ def admin_update_venue_status(
         name=venue.name,
         status=venue.status,
         address=venue.address,
+        image_url=venue.image_url,
         created_at=venue.created_at,
         updated_at=venue.updated_at,
         courts=[serialize_court(c) for c in venue.courts],

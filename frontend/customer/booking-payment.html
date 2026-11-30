@@ -23,7 +23,6 @@
           <hr class="cb-divider my-4">
           <div class="cb-checkout-facts"><div><span>Booking reference</span><strong id="booking-code" class="cb-mono"></strong></div><div><span>Selected times</span><strong id="booking-time"></strong></div><div><span>Hold expires</span><strong id="hold-expiry"></strong></div></div>
           <div class="mt-4"><h3 class="h6">Booked time slots</h3><div id="checkout-slot-list" class="d-grid gap-2" aria-live="polite"></div></div>
-          <div class="cb-countdown-panel mt-4"><div><strong><i class="bi bi-clock-history me-2"></i>Complete your payment within</strong></div><span id="hold-countdown" aria-live="polite">--:--</span></div>
         </section>
       </div>
       <div class="col-lg-5">
@@ -36,8 +35,7 @@
           <div id="payment-panel" class="cb-payment-result mt-3" hidden>
             <div class="d-flex justify-content-between gap-2"><span class="text-secondary">Payment reference</span><strong id="payment-code" class="cb-mono text-end"></strong></div>
             <div class="d-flex justify-content-between gap-2 mt-2"><span>Payment status</span><strong id="payment-state"></strong></div>
-            <p id="mock-payment-note" class="cb-payment-hint mt-3" hidden>MOCK completes as a successful test payment. Booking confirmation and your entry QR are verified with the services.</p>
-            <button id="simulate-payment" class="btn btn-outline-success w-100" type="button" hidden>Complete MOCK payment</button>
+            <p id="mock-payment-note" class="cb-payment-hint mt-3" hidden>Confirm once to process this successful test payment. The booking and QR are shown only after service confirmation.</p>
           </div>
         </section>
       </div>

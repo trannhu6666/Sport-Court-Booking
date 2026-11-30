@@ -97,6 +97,35 @@
     });
   }
 
+  function uploadVenueImage(venueId, file) {
+    var token = readToken();
+    if (!token) return Promise.reject(new ApiError(401, "Bearer token required", "Sign in again before uploading an image."));
+    var body = new window.FormData();
+    body.append("file", file);
+    return window.fetch(gatewayBasePath + "/api/v1/owner/venues/" + encodeURIComponent(venueId) + "/image", {
+      method: "POST",
+      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+      body: body
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (result) {
+        if (!response.ok) {
+          if (response.status === 401) {
+            clearToken();
+            window.dispatchEvent(new window.CustomEvent("management:unauthorized"));
+          }
+          throw new ApiError(response.status, result.detail, response.status + " " + response.statusText);
+        }
+        if (!result || String(result.id) !== String(venueId) || typeof result.image_url !== "string" || !result.image_url.startsWith("https://")) {
+          throw new ApiError(502, "Court Service did not confirm the saved Venue image.", "Court Service did not confirm the saved Venue image.");
+        }
+        return result;
+      });
+    }).catch(function (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(0, error && error.message, "Could not connect to the API Gateway.");
+    });
+  }
+
   window.CourtApi = {
     gatewayBasePath: gatewayBasePath,
     ApiError: ApiError,
@@ -106,6 +135,7 @@
     patch: function (path, body) { return request(path, { method: "PATCH", body: body }); },
     delete: function (path) { return request(path, { method: "DELETE" }); },
     uploadCourtMedia: uploadCourtMedia,
+    uploadVenueImage: uploadVenueImage,
     login: function (email, password) {
       return request("/api/v1/auth/login", { method: "POST", body: { email: email, password: password }, auth: false });
     },

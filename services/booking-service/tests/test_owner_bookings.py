@@ -201,6 +201,61 @@ def test_owner_list_response_fields_match_management_caller(client, context, mon
     }.issubset(booking)
 
 
+@pytest.mark.parametrize("query", ["Alex Nguyen", "0900000011"])
+def test_owner_booking_search_matches_auth_customer_name_and_phone(client, context, monkeypatch, query):
+    api, _, factory = client
+    context["principal"] = Principal(8, "OWNER")
+    seed_booking(factory, 11, "BK-CUSTOMER-SEARCH", datetime(2026, 11, 1))
+    install_mock_court(monkeypatch, lambda url, kwargs: ownership_response(url, kwargs, {11}))
+    summary_calls = []
+
+    def summaries(user_ids):
+        summary_calls.append(user_ids)
+        return {111: {"full_name": "Alex Nguyen", "phone": "0900000011"}}
+
+    monkeypatch.setattr(app.api.auth_gateway, "user_summaries", summaries)
+    response = api.get("/api/v1/owner/bookings", params={"q": query})
+
+    assert response.status_code == 200
+    assert [booking["booking_code"] for booking in response.json()] == ["BK-CUSTOMER-SEARCH"]
+    assert summary_calls == [[111]]
+
+
+def test_owner_booking_response_contains_auth_contact_only_for_verified_owner_rows(client, context, monkeypatch):
+    api, _, factory = client
+    context["principal"] = Principal(8, "OWNER")
+    seed_booking(factory, 11, "BK-CONTACT-OWNED", datetime(2026, 11, 1))
+    seed_booking(factory, 22, "BK-CONTACT-OTHER", datetime(2026, 11, 1))
+    install_mock_court(monkeypatch, lambda url, kwargs: ownership_response(url, kwargs, {11}))
+    summary_calls = []
+
+    def summaries(user_ids):
+        summary_calls.append(user_ids)
+        return {111: {"full_name": "Nguyễn Minh Anh", "phone": "0900000002"}}
+
+    monkeypatch.setattr(app.api.auth_gateway, "user_summaries", summaries)
+    response = api.get("/api/v1/owner/bookings")
+
+    assert response.status_code == 200
+    rows = response.json()
+    assert [row["booking_code"] for row in rows] == ["BK-CONTACT-OWNED"]
+    assert rows[0]["customer_name"] == "Nguyễn Minh Anh"
+    assert rows[0]["customer_phone"] == "0900000002"
+    assert summary_calls == [[111]]
+
+
+def test_owner_customer_search_fails_closed_when_auth_summaries_are_unavailable(client, context, monkeypatch):
+    api, _, factory = client
+    context["principal"] = Principal(8, "OWNER")
+    seed_booking(factory, 11, "BK-CUSTOMER-SEARCH", datetime(2026, 11, 1))
+    install_mock_court(monkeypatch, lambda url, kwargs: ownership_response(url, kwargs, {11}))
+    monkeypatch.setattr(app.api.auth_gateway, "user_summaries", lambda _ids: (_ for _ in ()).throw(HTTPException(503, "Auth unavailable")))
+
+    response = api.get("/api/v1/owner/bookings", params={"q": "Alex Nguyen"})
+
+    assert response.status_code == 503
+
+
 def test_non_owner_is_rejected_before_court_verification(client, context, monkeypatch):
     api, _, factory = client
     seed_booking(factory, 11, "BK-NON-OWNER", datetime(2026, 11, 1))

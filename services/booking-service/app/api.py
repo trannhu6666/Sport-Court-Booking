@@ -162,13 +162,14 @@ def _visible_to(principal: Principal, booking: Booking) -> bool:
     return False
 
 
-def _owner_booking_payloads(bookings: list[Booking]) -> list[dict]:
+def _owner_booking_payloads(bookings: list[Booking], summaries: dict | None = None) -> list[dict]:
     ids = [int(booking.customer_id) for booking in bookings if booking.customer_id is not None]
-    try:
-        summaries = auth_gateway.user_summaries(ids)
-    except HTTPException as exc:
-        logger.warning("Auth customer summaries unavailable for Owner booking view (status=%s)", exc.status_code)
-        summaries = {}
+    if summaries is None:
+        try:
+            summaries = auth_gateway.user_summaries(ids)
+        except HTTPException as exc:
+            logger.warning("Auth customer summaries unavailable for Owner booking view (status=%s)", exc.status_code)
+            summaries = {}
     result = []
     for booking in bookings:
         item = BookingRead.model_validate(booking).model_dump()
@@ -978,25 +979,39 @@ def owner_bookings(principal: Principal = Depends(current_principal), db: Sessio
     if not owned_venue_ids:
         return []
 
-    query = select(Booking).where(Booking.venue_id.in_(owned_venue_ids))
+    filters = [Booking.venue_id.in_(owned_venue_ids)]
+    if status:
+        filters.append(Booking.status == status)
+    vn_timezone = ZoneInfo("Asia/Ho_Chi_Minh")
+    if date_from:
+        start_utc = datetime.combine(date_from, time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
+        filters.append(Booking.start_time >= start_utc)
+    if date_to:
+        end_utc = datetime.combine(date_to + timedelta(days=1), time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
+        filters.append(Booking.start_time < end_utc)
+    summaries = None
     if q and q.strip():
         term = q.strip()
         search = [Booking.booking_code.ilike(f"%{term}%"), Booking.guest_name.ilike(f"%{term}%"), Booking.guest_phone.ilike(f"%{term}%")]
         if term.isdigit():
             number = int(term)
             search.extend((Booking.id == number, Booking.customer_id == number, Booking.venue_id == number, Booking.court_id == number))
-        query = query.where(or_(*search))
-    if status:
-        query = query.where(Booking.status == status)
-    vn_timezone = ZoneInfo("Asia/Ho_Chi_Minh")
-    if date_from:
-        start_utc = datetime.combine(date_from, time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
-        query = query.where(Booking.start_time >= start_utc)
-    if date_to:
-        end_utc = datetime.combine(date_to + timedelta(days=1), time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
-        query = query.where(Booking.start_time < end_utc)
+        # Customer names and phone numbers live in Auth. Only fetch summaries
+        # for this Owner's already-verified booking set and fail closed if Auth
+        # cannot provide them; never silently return an incomplete search.
+        customer_ids = db.scalars(
+            select(Booking.customer_id).where(*filters, Booking.customer_id.is_not(None)).distinct()
+        ).all()
+        summaries = auth_gateway.user_summaries([int(user_id) for user_id in customer_ids])
+        matching_customer_ids = [user_id for user_id, summary in summaries.items()
+                                 if term.casefold() in str(summary.get("full_name") or "").casefold()
+                                 or term.casefold() in str(summary.get("phone") or "").casefold()]
+        if matching_customer_ids:
+            search.append(Booking.customer_id.in_(matching_customer_ids))
+        filters.append(or_(*search))
+    query = select(Booking).where(*filters)
     query = query.order_by(Booking.created_at.desc(), Booking.id.desc()).offset(offset).limit(limit)
-    return _owner_booking_payloads(list(db.scalars(query)))
+    return _owner_booking_payloads(list(db.scalars(query)), summaries=summaries)
 
 
 @router.get("/api/v1/owner/revenue", response_model=OwnerRevenueRead, tags=["bookings"])

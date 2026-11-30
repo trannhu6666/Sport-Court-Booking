@@ -12,9 +12,11 @@ def send_confirmation_email(booking: Booking, settings: Settings) -> None:
     recipient_email = getattr(booking, "guest_email", None) or booking.customer_email
     if not recipient_email:
         raise RuntimeError("Verified customer email is unavailable")
-    required = (settings.smtp_host, settings.smtp_username, settings.smtp_app_password, settings.smtp_from)
+    required = (settings.smtp_host, settings.smtp_from)
     if not all(required):
-        raise RuntimeError("Gmail SMTP is not fully configured")
+        raise RuntimeError("SMTP host and sender address are required")
+    if bool(settings.smtp_username) != bool(settings.smtp_app_password):
+        raise RuntimeError("SMTP username and password must be configured together")
 
     start = booking.start_time
     end = booking.end_time
@@ -39,5 +41,6 @@ def send_confirmation_email(booking: Booking, settings: Settings) -> None:
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
         if settings.smtp_starttls:
             smtp.starttls()
-        smtp.login(settings.smtp_username, settings.smtp_app_password)
+        if settings.smtp_username:
+            smtp.login(settings.smtp_username, settings.smtp_app_password)
         smtp.send_message(message)

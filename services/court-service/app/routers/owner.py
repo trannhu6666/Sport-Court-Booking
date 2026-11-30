@@ -2,6 +2,7 @@ from datetime import date, datetime
 import io
 from typing import Any, Dict, List, Optional
 import uuid
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import cloudinary
 import cloudinary.uploader
@@ -47,6 +48,18 @@ def detect_media_type(header: bytes) -> Optional[str]:
         return "VIDEO"
     if header.startswith(b"\x1a\x45\xdf\xa3"):
         return "VIDEO"
+    return None
+
+
+def detect_image_content_type(header: bytes) -> Optional[str]:
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if header.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
     return None
 
 
@@ -130,6 +143,7 @@ def list_owner_venues(
             name=v.name,
             status=v.status,
             address=v.address,
+            image_url=v.image_url,
             created_at=v.created_at,
             updated_at=v.updated_at,
             courts=[serialize_court(c) for c in v.courts],
@@ -159,6 +173,7 @@ def create_venue(
         name=venue.name,
         status=venue.status,
         address=venue.address,
+        image_url=venue.image_url,
         created_at=venue.created_at,
         updated_at=venue.updated_at,
         courts=[],
@@ -197,9 +212,57 @@ def update_venue(
         name=refreshed.name,
         status=refreshed.status,
         address=refreshed.address,
+        image_url=refreshed.image_url,
         created_at=refreshed.created_at,
         updated_at=refreshed.updated_at,
         courts=[serialize_court(c) for c in refreshed.courts],
+    )
+
+
+@router.post("/venues/{venue_id}/image", response_model=VenueOut)
+async def upload_venue_image(
+    venue_id: int,
+    file: UploadFile = File(...),
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    venue = get_owned_venue(db, venue_id, user["user_id"])
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(400, "Unsupported image format. Allowed: JPEG, PNG, WEBP, GIF")
+    content = await file.read()
+    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
+        raise HTTPException(400, "Image is empty or exceeds 20MB limit")
+    if detect_image_content_type(content[:32]) != content_type:
+        raise HTTPException(400, "Image signature does not match declared media type")
+
+    configure_cloudinary()
+    public_id = f"venue_{venue_id}_{uuid.uuid4().hex}"
+    try:
+        upload_result = cloudinary.uploader.upload(
+            io.BytesIO(content), folder="soa_venues", public_id=public_id,
+            resource_type="image", overwrite=False,
+        )
+    except Exception:
+        raise HTTPException(502, "Venue image upload failed. Check Cloudinary configuration and try again.") from None
+
+    secure_url = upload_result.get("secure_url") if isinstance(upload_result, dict) else None
+    parsed_url = urlparse(secure_url) if isinstance(secure_url, str) else None
+    if not parsed_url or parsed_url.scheme != "https" or parsed_url.hostname != "res.cloudinary.com":
+        raise HTTPException(502, "Cloudinary did not return a valid secure image URL")
+
+    venue.image_url = secure_url
+    venue.updated_at = datetime.utcnow()
+    try:
+        db.commit()
+        db.refresh(venue)
+    except Exception:
+        db.rollback()
+        raise HTTPException(500, "Venue image could not be saved. Retry the upload.") from None
+    return VenueOut(
+        id=venue.id, owner_id=venue.owner_id, name=venue.name, status=venue.status,
+        address=venue.address, image_url=venue.image_url, created_at=venue.created_at,
+        updated_at=venue.updated_at, courts=[],
     )
 
 

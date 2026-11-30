@@ -517,9 +517,20 @@ button, input, select { font: inherit; }
 .booking-header-actions .btn { min-width: 112px; min-height: 40px; }
 .page-heading--bookings { align-items: flex-start; }
 .booking-list-table-wrap { width: calc(100% - 40px); max-width: calc(100% - 40px); margin: 0 20px 14px; }
-.booking-list-table { width: 100%; min-width: 900px; }
+.booking-list-table { width: 100%; min-width: 1420px; }
 .booking-list-table th, .booking-list-table td { padding: 11px 12px !important; vertical-align: middle; }
 .booking-list-table .status-pill { min-width: 94px; justify-content: center; }
+.booking-cell-ellipsis { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.booking-list-table td:nth-child(2) { min-width: 270px; max-width: 320px; white-space: nowrap; }
+.booking-contact-cell { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
+.booking-contact-cell .booking-cell-ellipsis { max-width: 245px; }
+.booking-list-table td:nth-child(6) { min-width: 115px; }
+.walkin-modal { z-index: 1060; overflow-y: auto; background: rgba(18, 35, 28, .36); }
+.walkin-modal .modal-dialog { pointer-events: auto; }
+.walkin-modal .modal-content { border: 0; border-radius: 16px; box-shadow: 0 24px 70px rgba(15, 40, 28, .22); }
+.walkin-modal .modal-body { max-height: calc(100vh - 180px); overflow-y: auto; }
+.walkin-modal .modal-body > .panel-body { padding: 0; }
+.walkin-modal + .modal-backdrop { z-index: 1055; }
 @media (max-width: 900px) {
   .registry-toolbar--venues, .registry-toolbar--courts, .registry-toolbar--sports { grid-template-columns: repeat(2,minmax(0,1fr)); padding-inline: 16px; }
   .registry-search { grid-column: 1 / -1; }

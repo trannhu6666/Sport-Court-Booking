@@ -199,12 +199,22 @@ test("protected Customer booking pages load Auth before the API client and Custo
   }
 });
 
-test("Checkout MOCK payment only submits a successful result and has no outcome selector", () => {
+test("Checkout processes MOCK payment in one customer confirmation action", () => {
   const checkout = fs.readFileSync(path.join(root, "frontend/customer/booking-payment.html"), "utf8");
   const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
   assert.doesNotMatch(checkout, /mock-result|Mock test outcome/);
   assert.doesNotMatch(customer, /mock-result/);
+  assert.doesNotMatch(checkout, /simulate-payment|hold-countdown|Complete your payment within/);
   assert.match(customer, /body: JSON\.stringify\(\{ result: "SUCCESS" \}\)/);
+  assert.match(customer, /payButton\.addEventListener\("click"[\s\S]*?\/simulate/);
+  assert.match(customer, /operationKey\("mock-payment", paymentId/);
+});
+
+test("Customer booking history renders each slot on its own localized date line", () => {
+  const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
+  assert.match(customer, /dateParts\[2\].*dateParts\[1\].*dateParts\[0\]/);
+  assert.match(customer, /slots\.map\(\(slot\) => `<div>/);
+  assert.doesNotMatch(customer, /slots\.map\(slotDateTime\).*join\("<br>"\)/);
 });
 
 test("Auth redirect allowlist does not include arbitrary or external destinations", () => {

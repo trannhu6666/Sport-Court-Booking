@@ -900,3 +900,26 @@ def test_public_slot_expiry_cleanup_skips_session_owned_holds_and_preserves_resp
     assert result[0].slot_date == date(2026, 11, 28)
     assert result[0].start_time == time(11, 0)
     assert result[0].hold_expires_at.utcoffset() == timedelta(hours=7)
+
+
+@pytest.mark.parametrize("day_offset", [-1, 0, 1], ids=["past", "today", "future"])
+def test_public_slot_listing_accepts_past_current_and_future_dates(court_db, monkeypatch, day_offset):
+    from fastapi import FastAPI
+    from zoneinfo import ZoneInfo
+
+    target_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=day_offset)
+    app = FastAPI()
+    app.include_router(public.router)
+
+    def override_db():
+        yield court_db
+
+    app.dependency_overrides[public.get_db] = override_db
+    monkeypatch.setattr(public, "expire_due_sessions", lambda db: 0)
+
+    response = TestClient(app).get(
+        f"/api/v1/courts/3/slots?date={target_date.isoformat()}"
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []

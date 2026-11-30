@@ -39,7 +39,9 @@
       ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(timestamp))
       : "Date unavailable";
     const date = slot && slot.slot_date ? slot.slot_date : localDate;
-    return `${date} · ${slotTimeRange(slot)}`;
+    const dateParts = date.split("-");
+    const displayDate = dateParts.length === 3 ? `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}` : date;
+    return `${displayDate} · ${slotTimeRange(slot)}`;
   }
 
   function slotTimeRange(slot) {
@@ -116,14 +118,14 @@
 
   function bookingCard(booking) {
     const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ start_time: booking.start_time, end_time: booking.end_time }];
-    const when = slots.map(slotDateTime).map(api.escape).join("<br>");
+    const when = slots.map((slot) => `<div>${api.escape(slotDateTime(slot))}</div>`).join("");
     return `<article class="cb-card p-3 h-100" data-booking-card="${api.escape(booking.id)}">
       <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start">
         <div><div class="cb-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1" data-court-name>Court ${api.escape(booking.court_id)}</h2><div class="text-secondary small" data-venue-name>Venue ${api.escape(booking.venue_id)}</div></div>
         ${statusBadgeMarkup(booking.status)}
       </div>
       <hr class="cb-divider my-3">
-      <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i>${api.escape(when)}</div>
+      <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i><span class="d-inline-grid gap-1">${when}</span></div>
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3"><div><strong>${api.money(booking.total_amount)}</strong><div class="small text-secondary" data-payment-status>Loading payment status…</div></div><div class="d-flex gap-2"><a class="btn btn-sm btn-outline-secondary" href="booking-detail.html?id=${encodeURIComponent(booking.id)}">Details</a>${cancellationEligible(booking) ? `<button class="btn btn-sm btn-outline-danger" type="button" data-cancel-booking="${api.escape(booking.id)}">Cancel</button>` : ""}</div></div>
     </article>`;
   }
@@ -311,7 +313,6 @@
   async function paymentPage() {
     const message = document.querySelector("#page-message");
     const payButton = document.querySelector("#start-payment");
-    const simulateButton = document.querySelector("#simulate-payment");
     let retryVnpay = document.querySelector("#retry-vnpay");
     if (!retryVnpay) {
       retryVnpay = document.createElement("button");
@@ -354,7 +355,6 @@
     const checkoutLoadingText = document.querySelector("#checkout-loading-text");
     const retryCheckout = document.querySelector("#retry-checkout");
     let paymentStartInFlight = false;
-    let mockSubmissionInFlight = false;
     let vnpayRetryInFlight = false;
     let bookingDisplayReady = false;
     payButton.disabled = true;
@@ -419,7 +419,7 @@
           if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
           payButton.hidden = true;
           method.disabled = true;
-          countdown.textContent = "Not required";
+          if (countdown) countdown.textContent = "Not required";
           if (checkoutLoading) checkoutLoading.hidden = true;
           api.showMessage(message, "Your reservation has been released.", "success");
           return true;
@@ -583,16 +583,16 @@
       const expiry = api.timestamp(booking.hold_expires_at);
       clearInterval(timer);
       if (booking.status !== "PENDING_PAYMENT") {
-        countdown.textContent = booking.status === "CONFIRMATION_PENDING" ? "Awaiting confirmation" : "Not required";
+        if (countdown) countdown.textContent = booking.status === "CONFIRMATION_PENDING" ? "Awaiting confirmation" : "Not required";
         if (booking.status === "EXPIRED") api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
         return;
       }
       if (!Number.isFinite(expiry)) {
-        countdown.textContent = "Timer unavailable";
+        if (countdown) countdown.textContent = "Timer unavailable";
         return;
       }
       if (expiry <= Date.now()) {
-        countdown.textContent = "Time expired";
+        if (countdown) countdown.textContent = "Time expired";
         payButton.disabled = true;
         payButton.hidden = true;
         method.disabled = true;
@@ -604,13 +604,13 @@
         const remaining = expiry - Date.now();
         if (remaining <= 0) {
           clearInterval(timer);
-          countdown.textContent = "Time expired";
+          if (countdown) countdown.textContent = "Time expired";
           try { await loadBooking(); } catch (error) { api.showMessage(message, api.apiError(error), "warning"); }
           return;
         }
         const minutes = Math.floor(remaining / 60000);
         const seconds = Math.floor(remaining % 60000 / 1000);
-        countdown.textContent = `${minutes}:${String(seconds).padStart(2, "0")}`;
+        if (countdown) countdown.textContent = `${minutes}:${String(seconds).padStart(2, "0")}`;
       }, 1000);
     }
 
@@ -665,8 +665,9 @@
       const mockNote = document.querySelector("#mock-payment-note");
       if (mockNote) mockNote.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
       if (checkoutLoading) checkoutLoading.hidden = true;
-      simulateButton.hidden = payment.method !== "MOCK" || payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
-      payButton.hidden = true;
+      const canConfirmMock = payment.method === "MOCK" && ["PENDING", "FAILED"].includes(payment.status) && bookingStatus === "PENDING_PAYMENT";
+      payButton.hidden = !canConfirmMock;
+      payButton.textContent = payment.status === "FAILED" ? "Retry MOCK payment" : "Confirm MOCK payment";
       const successPanel = document.querySelector("#payment-success");
       if (payment.status === "SUCCESS") {
         try {
@@ -792,7 +793,6 @@
         paymentOptionsPanel.hidden = true;
         payButton.hidden = true;
         method.disabled = true;
-        simulateButton.hidden = true;
       }
     }
 
@@ -807,11 +807,15 @@
       if (retryCheckout) retryCheckout.hidden = false;
     }
 
+    method.addEventListener("change", () => {
+      if (!paymentId) payButton.textContent = method.value === "MOCK" ? "Confirm MOCK payment" : "Start payment";
+    });
+
     payButton.addEventListener("click", async () => {
       if (paymentStartInFlight || payButton.disabled || !bookingDisplayReady || !currentBooking) return;
       if (!bookingId) return api.showMessage(message, "Create a valid booking before starting payment.", "warning");
       paymentStartInFlight = true;
-      api.withBusy(payButton, true, "Starting payment…");
+      api.withBusy(payButton, true, method.value === "MOCK" ? "Processing MOCK payment…" : "Starting payment…");
       try {
         if (!paymentId) {
           if (!claimKey) claimKey = operationKey("claim", bookingId, null);
@@ -837,26 +841,24 @@
           location.assign(result.payment_url);
           return;
         }
-        await loadPayment();
-        simulateButton.hidden = false;
-      } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
-      finally { paymentStartInFlight = false; api.withBusy(payButton, false); }
-    });
-
-    simulateButton.addEventListener("click", async () => {
-      if (mockSubmissionInFlight || simulateButton.disabled) return;
-      mockSubmissionInFlight = true;
-      mockAttemptKey = mockAttemptKey || api.idempotencyKey();
-      api.withBusy(simulateButton, true, "Completing MOCK payment…");
-      try {
-        const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, { method: "POST", headers: { "Idempotency-Key": mockAttemptKey }, body: JSON.stringify({ result: "SUCCESS" }) });
-        mockAttemptKey = null;
+        mockAttemptKey = operationKey("mock-payment", paymentId, mockAttemptKey);
+        const outcome = await api.request("payment", `/api/v1/payments/${encodeURIComponent(paymentId)}/simulate`, {
+          method: "POST",
+          headers: { "Idempotency-Key": mockAttemptKey },
+          body: JSON.stringify({ result: "SUCCESS" })
+        });
         payment = outcome.payment;
+        clearOperationKey("mock-payment", paymentId);
+        mockAttemptKey = null;
         renderStatus(document.querySelector("#payment-state"), payment.status);
-        simulateButton.hidden = payment.status === "SUCCESS" || bookingStatus !== "PENDING_PAYMENT";
         await loadPayment();
-      } catch (error) { api.showMessage(message, api.apiError(error), "danger"); }
-      finally { mockSubmissionInFlight = false; api.withBusy(simulateButton, false); }
+      } catch (error) {
+        api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+        if (paymentId) {
+          try { await loadPayment(); } catch (_) { /* Keep the original processing error visible. */ }
+        }
+      }
+      finally { paymentStartInFlight = false; api.withBusy(payButton, false); }
     });
 
     retryVnpay?.addEventListener("click", async () => {

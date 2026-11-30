@@ -90,6 +90,7 @@ class VenueOut(BaseModel):
     name: str
     status: str
     address: str
+    image_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     courts: List[CourtOut] = []
