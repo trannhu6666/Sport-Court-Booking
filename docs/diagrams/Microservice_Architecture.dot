@@ -1,30 +1,36 @@
 digraph MicroserviceArchitecture {
-  graph [rankdir=LR, compound=true, bgcolor="white", pad="0.3", label="Sport Court Booking - Microservice Architecture", labelloc=t, fontsize=20, fontname="Arial Bold", nodesep=0.65, ranksep=1.0, splines=polyline];
-  node [shape=box, style="rounded,filled", fillcolor="#f3f7f4", color="#397a57", penwidth=1.2, fontname="Arial", fontsize=10, margin="0.16,0.11"];
-  edge [fontname="Arial", fontsize=9, color="#53645a", arrowsize=0.75];
-  customer [label="Customer Browser"];
-  management [label="Owner / Admin Browser"];
-  gateway [label="Nginx Gateway\nStatic frontend + public /api/v1 routes", fillcolor="#dcefe2"];
-  customer -> gateway [label="HTTP frontend/API"];
-  management -> gateway [label="HTTP frontend/API"];
-  subgraph cluster_auth { label="TV1 - Auth Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; auth [label="Auth / User API\nJWT, roles, profiles"]; authdb [shape=cylinder, label="Auth MySQL"]; auth -> authdb; }
-  subgraph cluster_court { label="TV2 - Court Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; court [label="Court API\nSports, venues, courts, slots, HOLD"]; courtdb [shape=cylinder, label="Court MySQL"]; court -> courtdb; }
-  subgraph cluster_booking { label="TV3 - Booking Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; booking [label="Booking API\nLifecycle, QR/check-in, notifications"]; bookingdb [shape=cylinder, label="Booking MySQL"]; booking -> bookingdb; }
-  subgraph cluster_payment { label="TV3 - Payment Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; payment [label="Payment API\nMOCK/VNPay, attempts, callbacks"]; paymentdb [shape=cylinder, label="Payment MySQL"]; payment -> paymentdb; }
+  graph [rankdir=TB, bgcolor="#ffffff", pad="0.35", nodesep="0.48", ranksep="0.62", splines=polyline, fontname="Arial", fontsize=20, labelloc=t, label="Sport Court Booking | Service Architecture"];
+  node [shape=box, style="rounded,filled", fillcolor="#f4f8f5", color="#397a57", penwidth=1.3, fontname="Arial", fontsize=10, margin="0.16,0.10"];
+  edge [fontname="Arial", fontsize=9, color="#53645a", penwidth=1.1, arrowsize=0.68];
+
+  customer [label="Customer browser"];
+  management [label="Owner / Admin browser"];
+  { rank=same; customer; management; }
+  gateway [label="Nginx Gateway\nStatic frontend + public API routes", fillcolor="#dcefe2", color="#2d7049", penwidth=1.8];
+  customer -> gateway [label="HTTPS / REST"];
+  management -> gateway [label="HTTPS / REST"];
+
+  auth [label="TV1 · Auth / User API\nLogin · JWT · profiles · roles", fillcolor="#e9f4ec"];
+  court [label="TV2 · Court API\nSports · venues · courts · slots · HOLD", fillcolor="#e9f4ec"];
+  booking [label="TV3 · Booking API\nBooking lifecycle · QR · check-in · email", fillcolor="#e9f4ec"];
+  payment [label="TV3 · Payment API\nMOCK · VNPay · attempts · callbacks", fillcolor="#e9f4ec"];
+  { rank=same; auth; court; booking; payment; }
   gateway -> auth [label="public REST"];
   gateway -> court [label="public REST"];
   gateway -> booking [label="public REST"];
   gateway -> payment [label="public REST"];
-  booking -> court [label="internal HOLD/ownership HTTP"];
-  payment -> booking [label="internal payment-result callback"];
-  auth -> google [style=dashed, label="optional ID-token verification"];
-  google [shape=box, label="Google Identity Services", fillcolor="#fff4dc"];
-  booking -> mailpit [label="default SMTP"];
-  booking -> gmail [style=dashed, label="optional SMTP"];
-  mailpit [shape=box, label="Mailpit local capture", fillcolor="#fff4dc"];
-  gmail [shape=box, label="Gmail SMTP", fillcolor="#fff4dc"];
-  payment -> vnpay [style=dashed, label="optional signed payment redirect/IPN"];
-  vnpay [shape=box, label="VNPay Sandbox", fillcolor="#fff4dc"];
-  court -> cloudinary [style=dashed, label="optional hosted media upload"];
-  cloudinary [shape=box, label="Cloudinary", fillcolor="#fff4dc"];
+
+  authdb [shape=cylinder, label="Auth MySQL", fillcolor="#edf2f5", color="#687e8a"];
+  courtdb [shape=cylinder, label="Court MySQL", fillcolor="#edf2f5", color="#687e8a"];
+  bookingdb [shape=cylinder, label="Booking MySQL", fillcolor="#edf2f5", color="#687e8a"];
+  paymentdb [shape=cylinder, label="Payment MySQL", fillcolor="#edf2f5", color="#687e8a"];
+  { rank=same; authdb; courtdb; bookingdb; paymentdb; }
+  auth -> authdb [label="owns"];
+  court -> courtdb [label="owns"];
+  booking -> bookingdb [label="owns"];
+  payment -> paymentdb [label="owns"];
+
+  internal_calls [shape=note, label="Internal HTTP calls\nBooking → Court · HOLD / ownership\nPayment → Booking · payment result\nCourt → Auth · Admin role lookup", fillcolor="#eaf3f8", color="#6791aa"];
+  external_services [shape=note, label="External integrations\nAuth ↔ Google Identity Services (optional)\nCourt ↔ Cloudinary (optional)\nPayment ↔ VNPay Sandbox (optional)\nBooking → Mailpit (local) or Gmail SMTP", fillcolor="#fff7e5", color="#ba9851"];
+  { rank=same; internal_calls; external_services; }
 }

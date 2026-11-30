@@ -157,7 +157,7 @@ The flows below describe source-supported behavior. Provider-dependent steps rem
 | Preconditions | Owner is authenticated; backend verifies ownership for each operation. |
 | Trigger | Owner creates/edits a Venue, Court, media item, or schedule. |
 | Main Success Flow | Frontend calls the ownership-scoped Court API; Court validates fields and ownership, persists supported changes, and returns the resource. Media is stored only after successful Cloudinary upload. |
-| Alternative Flows | Owner can view historical schedules/slots; inactive resources can be reactivated where the API supports it. |
+| Alternative Flows | Owner can view historical schedules/slots; an eligible future slot may be soft-deactivated or reactivated independently of other generated slots. |
 | Exception Flows | Invalid dates, forbidden ownership, occupied slots, invalid media, missing provider configuration, or upload failure returns an error without fake success. |
 | Postconditions | Only resources managed by the authenticated Owner are changed. |
 
@@ -254,7 +254,7 @@ Representative public operations include Auth login/profile, Court discovery, `P
 | Service | Selected routes verified in current source |
 | --- | --- |
 | Auth | `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET/PATCH /api/v1/users/me`, Admin user list/status/role routes |
-| Court | `GET /api/v1/sports`, `GET /api/v1/venues`, `GET /api/v1/venues/{venue_id}/courts`, `GET /api/v1/courts/{court_id}/slots`; Admin status updates use `PATCH /api/v1/admin/venues/{venue_id}/status` and `PATCH /api/v1/admin/courts/{court_id}/status`; Sport status uses `PUT /api/v1/admin/sports/{sport_id}`; Owner uses ownership-scoped `PUT /api/v1/owner/venues/{venue_id}` and `/api/v1/owner/courts/{court_id}` |
+| Court | `GET /api/v1/sports`, `GET /api/v1/venues`, `GET /api/v1/venues/{venue_id}/courts`, `GET /api/v1/courts/{court_id}/slots`; Admin status updates use `PATCH /api/v1/admin/venues/{venue_id}/status` and `PATCH /api/v1/admin/courts/{court_id}/status`; Sport status uses `PUT /api/v1/admin/sports/{sport_id}`; Owner uses ownership-scoped `PUT /api/v1/owner/venues/{venue_id}`, `/api/v1/owner/courts/{court_id}`, and `PATCH /api/v1/owner/slots/{slot_id}/status` |
 | Court internal | `POST /internal/api/v1/hold-sessions`, add/get/release/claim/confirm, and `POST /internal/api/v1/hold-sessions/{session_id}/cancel-confirmed`; mutations require `X-Internal-Token` and `Idempotency-Key` |
 | Booking | `POST /api/v1/bookings`, add/release slots, `POST /api/v1/bookings/{booking_id}/claim-checkout`, Customer cancellation, Owner check-in/completion, and Admin list routes |
 | Payment | `POST /api/v1/payments`, MOCK simulation, VNPay create URL/Return/IPN, Customer payment lookup, Owner/Admin payment and revenue routes |
@@ -335,7 +335,7 @@ The backend uses Python, FastAPI, SQLAlchemy, and MySQL 8.0. The frontend uses s
 | Customer UI | Court discovery handoff, booking/checkout/payment, history/detail, QR and check-in result |
 | Management UI | Role-dependent Owner/Admin navigation for catalogue, schedules, bookings, check-in, and revenue |
 
-The Management UI now exposes confirmable status actions: Admin can deactivate/reactivate Sports, Venues, and Courts; Owner can change status only for owned Venues and Courts. The existing API returns the updated record, and the list refreshes after success. Customer-facing discovery hides inactive catalogue data. UI Preview is explicitly sample-only and does not call mutation APIs.
+The Management UI exposes confirmable status actions: Admin can deactivate/reactivate Sports, Venues, and Courts; Owner can change status only for owned Venues/Courts and eligible Time Slots. Owner slot deactivation is a soft status change from `AVAILABLE` to `INACTIVE`, and reactivation is allowed only for future, non-overlapping slots without an active HOLD. Held, confirmed, booked, and other unsupported states are rejected; no slot row is deleted or existing booking history rewritten. Court has no separate recurring-schedule entity: the action changes only the selected generated slot and leaves other existing slots unchanged; later slot generation is a separate operation. Status changes increment the slot version, and the API returns the updated record. The endpoint is `PATCH /api/v1/owner/slots/{slot_id}/status` with `{"status":"INACTIVE"}` or `{"status":"AVAILABLE"}`; it requires an Owner JWT and checks venue ownership. Customer discovery and HOLD creation accept only `AVAILABLE` slots. The API-backed Admin Check-in screen has a filter and audit table but no summary cards, so no extra KPI cards or synthetic statistics were introduced. UI Preview is explicitly sample-only and does not call mutation APIs.
 
 ### 4.3 Setup and configuration
 
@@ -343,7 +343,21 @@ The Management UI now exposes confirmable status actions: Admin can deactivate/r
 
 ### 4.5 Management display and interaction refinements
 
-Management timestamps that represent instants are formatted in `Asia/Ho_Chi_Minh`; for example, `2026-11-30T00:00:00Z` displays as `30/11/2026, 07:00`. Explicit offsets are converted to Vietnam time. Naive schedule date/time values are treated as HCMC wall-clock values and are not shifted a second time (for example, `08:30` remains `08:30`). Owner/Admin booking lists prefer the Booking's stored court-name snapshot and use the already-loaded Court catalogue only as a fallback; absent historical details are labeled unavailable rather than replaced with internal IDs. The Admin UI also resolves Owner names from the Auth directory, routes overdue bookings through the Booking Gateway location, provides debounced real-time booking search, improves table/action spacing, and exposes a non-submitting password visibility toggle. These changes received automated Node regression tests; this is not browser visual E2E evidence.
+Management timestamps that represent instants are formatted in `Asia/Ho_Chi_Minh`; for example, `2026-11-30T00:00:00Z` displays as `30/11/2026, 07:00`. Explicit positive and negative offsets are converted to Vietnam time. Naive schedule date/time values are treated as HCMC wall-clock values and are not shifted a second time (for example, `08:30` remains `08:30`); date-only values remain dates. Invalid timestamp fields show an unavailable label rather than raw ISO data. Owner/Admin booking lists prefer the Booking's stored court-name snapshot and use the already-loaded Court catalogue only as a fallback; absent historical details are labeled unavailable rather than replaced with internal IDs. The Admin UI also resolves Owner names from the Auth directory, routes overdue bookings through the Booking Gateway location, provides debounced real-time booking search, improves table/action spacing, and exposes a non-submitting password visibility toggle. These changes received automated Node regression tests; this is not browser visual E2E evidence.
+
+#### Targeted issue audit and disposition
+
+| Issue | Current behavior | Root cause / evidence | Change or disposition |
+| --- | --- | --- | --- |
+| Management timezone consistency | Instant timestamps use the shared `Asia/Ho_Chi_Minh` formatter; date-only values and schedule wall times remain unshifted. | Venue detail had a raw-value fallback when instant parsing failed, which could show a raw ISO string. | Removed the raw fallback. UTC, positive/negative offsets, naive UTC, local wall time, and date-only values have Node regression coverage. |
+| “Court unavailable” in Owner/Admin Booking | Booking list/detail prefer the booking's `court_name` snapshot, then consult the already-loaded Court catalogue; missing data is explicitly unavailable. | Booking responses need the optional historical snapshot because a Court catalogue lookup may no longer return inactive/deleted catalogue data. | `BookingRead.court_name` and snapshot serialization are present in current source; the frontend fallback is covered by Node contract tests. No name is hardcoded. |
+| Owner overdue bookings | UI calls `GET /api/v1/owner/overdue-bookings`; Nginx routes that prefix to Booking Service; Booking enforces Owner role and venue ownership and returns a list. | The prior reported failure was traced to missing Gateway routing; the route now exists at all three layers. The current Docker engine is inaccessible, so this task could not reproduce the live request or verify a running Owner session. | Kept the explicit route and error-vs-empty handling. API/unit tests cover Owner visibility and non-Owner rejection; live status remains unverified. |
+| Admin Check-in summary cards | The API-backed screen has filters, a paginated audit table, and timestamps; it has no summary cards. | No card component exists on this screen, and the API response is a check-in audit list rather than summary totals. | Did not add synthetic cards or unbacked statistics. Table uses the shared Admin table spacing rules. |
+| Admin Revenue actions | Refresh and Export CSV appear together in the page heading; date filters remain in the content panel. | Earlier inline View/Print actions duplicated actions or were outside the requested final workflow. | Removed View and Print; existing export behavior remains connected to successful Payment records. |
+| Duplicate Customer Name in Admin Booking Detail | One name is shown from the Auth lookup when available, otherwise from the Booking snapshot. | Detail rendering could append both names when both data sources were present. | Removed the duplicate snapshot row while preserving customer contact in the list and using a fallback in details. |
+| Borderless Management buttons | Shared `.btn`, icon/close controls, calendar cells, registry tabs, login mode controls, QR controls, and preview role switch have visible borders. | Specialized controls bypass the shared `.btn` style and had transparent/no borders. | Added visible boundaries to those shared/specialized controls and dark-theme variants. |
+| Owner Time Slot deactivation | An Owner can soft-deactivate/reactivate an eligible slot in a venue they own. | The prior API exposed slot viewing/editing but no supported status transition for a generated slot. | Added the ownership-checked `PATCH /api/v1/owner/slots/{slot_id}/status`; held/confirmed slots are rejected and historical membership rows remain. |
+| Management Login password toggle | Eye control sits inside the password field and toggles visibility without submitting. | Previous flex layout placed the button beside the input instead of within the field. | Positioned the bordered button absolutely within the field container, with input padding and accessible labels. |
 
 **Local seed identities:** 1 Admin, 2 Owners, 3 Customers; all use the development-only password `password123`. Never reuse these accounts in production.
 
@@ -369,22 +383,22 @@ Automated API/unit tests use isolated SQLite fixtures and mocks where configured
 
 ### 5.2 Automated results from this task
 
-The following commands were run during this report/UI update. Python suites were invoked from their service directories so their `app` packages resolve correctly.
+The following checks were run during this report/UI update. Python service suites were invoked from the repository root with each service directory added to `PYTHONPATH` where needed; Auth's declared test dependencies were installed in the user Python environment. Browser E2E and live API requests were not run in this environment.
 
 | Test | Result | Scope and limits |
 | --- | --- | --- |
-| `node --test frontend/tests/*.test.js` | 49 passed, 0 failed | Frontend API/state/rendering, Management timezone, Gateway route, lookup/search, and password-toggle regression coverage; not browser E2E |
-| Booking: `python -m pytest tests -q` (from `services/booking-service`) | 154 passed | Isolated fixtures/mocks; no live multi-service or MySQL concurrency run |
-| Payment: `python -m pytest tests -q` (from `services/payment-service`) | 54 passed | Unit/API tests with mocked Booking integration; no VNPay transaction |
-| Auth: `PYTHONPATH=<temp-deps>;<service> python -m pytest tests -q -p no:cacheprovider --basetemp=<temp>` (from `services/auth-service`) | 20 passed | PyJWT and google-auth, already declared by the service, were installed only to a temporary folder; isolated fixtures/mocks; no live Auth DB |
-| Court: `PYTHONPATH=<temp-deps>;<service> python -m pytest tests -q -p no:cacheprovider --basetemp=<temp>` (from `services/court-service`) | 81 passed | Cloudinary, already declared by the service, was installed only to a temporary folder; isolated fixtures/mocks; not MySQL concurrency |
+| `node --test frontend/tests/*.test.js` | 54 passed, 0 failed | Frontend API/state/rendering, Management timezone, Gateway route, lookup/search, and password-toggle regression coverage; not browser E2E |
+| `$env:PYTHONPATH=(Get-Location).Path + '\services\booking-service'; pytest services/booking-service/tests -q` | 154 passed | Isolated fixtures/mocks; no live multi-service or MySQL concurrency run |
+| `$env:PYTHONPATH=(Get-Location).Path + '\services\payment-service'; pytest services/payment-service/tests -q` | 54 passed | Unit/API tests with mocked Booking integration; no VNPay transaction |
+| `pytest services/auth-service/tests -q` | 20 passed | Isolated test application and mocks; declared PyJWT and google-auth dependencies installed in user Python environment for this run; no live Auth DB |
+| `$env:PYTHONPATH=(Get-Location).Path + '\services\court-service'; pytest services/court-service/tests -q` | 85 passed | SQLite/API fixtures and mocks; not MySQL concurrency or live Cloudinary verification |
 | JavaScript syntax checks | Passed for changed Management scripts | `node --check` results are recorded with this task's validation; syntax checking does not exercise browser layout or camera behavior |
-| Graphviz render | Passed for seven existing `.dot` sources | Existing diagram PNGs were regenerated from the corrected sources using polyline routing for the architecture graph |
+| Graphviz render | Passed for the updated architecture and role/use-case `.dot` sources | Existing PNGs were regenerated and visually inspected; the other ERD diagrams were retained |
 | `git diff --check` | Passed | No whitespace errors after the documentation and UI changes |
 
 These are the current rerun results, not the older historical counts above or elsewhere in project notes. The latest backend Docker health evidence described in Section 5.3 remains a separate prior runtime observation and was not rechecked by these unit-test commands.
 
-The Auth and Court reruns required declared test dependencies in a temporary directory outside the repository; these were not added to project files or global site-packages. The service suites are not evidence of a real MySQL concurrent workload.
+Auth test setup required PyJWT and google-auth; Court's declared Cloudinary dependency was already installed outside the repository. No dependency manifest was changed. These service suites are not evidence of a real MySQL concurrent workload.
 
 ### 5.3 Existing runtime evidence and external integrations
 
@@ -404,21 +418,21 @@ The read-only Compose status check during this task found all 10 long-running se
 
 ### 5.4 Warnings and interpretation
 
-The latest backend runs emitted deprecation warnings from Starlette/Pydantic and `datetime.utcnow()` usages; tests still passed. These warnings are not treated as test failures, but time handling should continue moving toward timezone-aware UTC datetimes. A green unit suite or healthy container does not establish a successful live Customer journey.
+The latest backend runs emitted deprecation warnings from Starlette/Pydantic and `datetime.utcnow()` usages; tests still passed. The current runs emitted 300 Court warnings, 105 Booking warnings, 2 Payment warnings, and 3 Auth warnings. These warnings are not treated as test failures, but time handling should continue moving toward timezone-aware UTC datetimes. A green unit suite or healthy container does not establish a successful live Customer journey.
 
 ## Chapter 6 — Conclusion
 
 ### 6.1 Results
 
-The project implements separate Auth, Court, Booking, and Payment services, a shared Customer/Owner/Admin frontend, Court-owned multi-slot HOLD, Payment callbacks, and QR check-in. This improvement adds Owner/Admin catalogue status actions with server-side authorization, updates Check-in Success to use the existing Court lookup when Booking omits display names, and simplifies the cross-platform Setup menu.
+The project implements separate Auth, Court, Booking, and Payment services, a shared Customer/Owner/Admin frontend, Court-owned multi-slot HOLD, Payment callbacks, and QR check-in. This improvement adds an Owner-only, ownership-checked soft status endpoint for eligible Time Slots; preserves released HOLD membership history; clarifies Management timezone rendering; and completes targeted Admin table, detail, and action refinements. Owner overdue-booking retrieval, Court-name snapshot/fallback, and Admin Owner-name resolution are covered by automated tests. Two Graphviz diagrams were reorganized and regenerated. No recurring schedule rows, Booking records, or database migrations were changed.
 
 ### 6.2 Limitations and future work
 
-Cloudinary upload permission remains a provider-side blocker; a successful upload is not established. VNPay Sandbox callback and payment remain unverified. This task did not run browser E2E or webcam tests, and it did not rerun the interactive Setup menus. The shared internal token does not uniquely identify services; there is no distributed transaction, and cross-service retry/reconciliation remains service-specific. Future work includes per-service credentials or mTLS, disposable MySQL concurrency tests, browser automation, external-provider verification, and durable retry/reconciliation for callbacks and email.
+Cloudinary upload permission remains a provider-side blocker; a successful upload is not established. VNPay Sandbox callback and payment remain unverified. This task did not run browser E2E or webcam tests, and it did not rerun the interactive Setup menus. The API-backed Admin Check-in page has no summary cards; it remains a filterable, read-only audit table. The shared internal token does not uniquely identify services; there is no distributed transaction, and cross-service retry/reconciliation remains service-specific. Future work includes per-service credentials or mTLS, disposable MySQL concurrency tests, browser automation, external-provider verification, and durable retry/reconciliation for callbacks and email.
 
 ### 6.3 Team contribution boundaries
 
-The shared frontend follows the team’s UI ownership matrix: TV1 owns Auth/User pages and service; TV2 owns Court/Gateway and Customer discovery; TV3 owns Booking/Payment/QR and booking-related screens. Cross-member routes and navigation are integration points and must be coordinated. Status actions in this task use existing Court APIs; no API contract or database schema was changed.
+The shared frontend follows the team’s UI ownership matrix: TV1 owns Auth/User pages and service; TV2 owns Court/Gateway and Customer discovery; TV3 owns Booking/Payment/QR and booking-related screens. Cross-member routes and navigation are integration points and must be coordinated. This work adds one Court Owner API operation for slot status; it reuses the existing `time_slots.status` and `version` columns and requires no schema migration. No Payment, Auth, Gateway, or recurring-schedule business behavior was changed.
 
 ## References and appendices
 

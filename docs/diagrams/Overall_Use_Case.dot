@@ -1,28 +1,34 @@
 digraph OverallUseCase {
-  graph [rankdir=LR, bgcolor="white", pad="0.3", label="Sport Court Booking - Use Cases by Role", labelloc=t, fontsize=20, fontname="Arial Bold", nodesep=0.45, ranksep=1.0, splines=polyline];
-  node [fontname="Arial", fontsize=10, margin="0.12,0.08", color="#397a57", penwidth=1.1];
-  edge [fontname="Arial", fontsize=9, color="#66736b", arrowsize=0.7];
-  Customer [shape=plaintext, label="Customer"];
-  Owner [shape=plaintext, label="Court Owner"];
-  Admin [shape=plaintext, label="Administrator"];
-  subgraph cluster_system { label="Sport Court Booking System"; color="#347451"; style="rounded,filled"; fillcolor="#f7fbf8"; penwidth=1.4;
-    signin [shape=ellipse, label="Register / Sign in / Manage profile"];
-    browse [shape=ellipse, label="Browse sports, venues, courts"];
-    availability [shape=ellipse, label="View availability and select slots"];
-    createbooking [shape=ellipse, label="Create and manage booking"];
-    payment [shape=ellipse, label="Pay (MOCK or VNPay)"];
-    history [shape=ellipse, label="View booking history / QR"];
-    cancel [shape=ellipse, label="Cancel eligible booking"];
-    managevenues [shape=ellipse, label="Manage owned venues and courts"];
-    schedules [shape=ellipse, label="Manage schedules and slots"];
-    ownerbookings [shape=ellipse, label="Review bookings / create walk-in"];
-    checkin [shape=ellipse, label="Scan QR / check in / complete"];
-    revenue [shape=ellipse, label="Review revenue and export reports"];
-    adminusers [shape=ellipse, label="Manage users and Owners"];
-    catalogue [shape=ellipse, label="Manage sports, venues, courts"];
-    oversight [shape=ellipse, label="Monitor bookings, payments, check-ins"];
-  }
-  Customer -> signin; Customer -> browse; Customer -> availability; Customer -> createbooking; Customer -> payment; Customer -> history; Customer -> cancel;
-  Owner -> signin; Owner -> managevenues; Owner -> schedules; Owner -> ownerbookings; Owner -> checkin; Owner -> revenue;
-  Admin -> signin; Admin -> adminusers; Admin -> catalogue; Admin -> oversight;
+  graph [rankdir=LR, bgcolor="#ffffff", pad="0.35", nodesep="0.38", ranksep="0.55", fontname="Arial", fontsize=20, labelloc=t, label="Sport Court Booking | Business Use Cases by Role"];
+  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=11, color="#397a57", penwidth=1.35, margin="0.22,0.18"];
+
+  customer [fillcolor="#f3faf5", label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5">
+      <TR><TD ALIGN="LEFT"><FONT FACE="Arial Bold" POINT-SIZE="14">CUSTOMER</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">Register, sign in, and manage profile</TD></TR>
+      <TR><TD ALIGN="LEFT">Discover venues and courts</TD></TR>
+      <TR><TD ALIGN="LEFT">View availability and select time slots</TD></TR>
+      <TR><TD ALIGN="LEFT">Create, review, and cancel eligible bookings</TD></TR>
+      <TR><TD ALIGN="LEFT">Pay with MOCK or VNPay</TD></TR>
+      <TR><TD ALIGN="LEFT">View booking history and QR</TD></TR>
+    </TABLE>>];
+  owner [fillcolor="#f3faf5", label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5">
+      <TR><TD ALIGN="LEFT"><FONT FACE="Arial Bold" POINT-SIZE="14">COURT OWNER</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">Manage owned venues, courts, and media</TD></TR>
+      <TR><TD ALIGN="LEFT">Manage schedules and eligible time slots</TD></TR>
+      <TR><TD ALIGN="LEFT">Review bookings and create walk-in bookings</TD></TR>
+      <TR><TD ALIGN="LEFT">Scan QR, check in, and complete bookings</TD></TR>
+      <TR><TD ALIGN="LEFT">Review revenue and export reports</TD></TR>
+    </TABLE>>];
+  admin [fillcolor="#f3faf5", label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5">
+      <TR><TD ALIGN="LEFT"><FONT FACE="Arial Bold" POINT-SIZE="14">ADMINISTRATOR</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT">Manage users and Owners</TD></TR>
+      <TR><TD ALIGN="LEFT">Manage sports, venues, and courts</TD></TR>
+      <TR><TD ALIGN="LEFT">Oversee bookings, payments, and check-ins</TD></TR>
+      <TR><TD ALIGN="LEFT">Review system reports</TD></TR>
+      <TR><TD ALIGN="LEFT">Read-only schedule and check-in oversight</TD></TR>
+    </TABLE>>];
+  { rank=same; customer; owner; admin; }
 }

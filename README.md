@@ -27,7 +27,7 @@ Sport Court Booking is a local development system for finding sports venues, res
 ## Features and roles
 
 - **Customer:** register and sign in, browse venues/courts and availability, select multiple slots for one court/date, create a booking, pay through MOCK or configured VNPay, review bookings, cancel eligible bookings, and present a booking QR.
-- **Owner:** manage owned venues, courts, schedules and media; review bookings and revenue; create walk-in bookings; scan booking QRs; report issues and complete eligible checked-in bookings.
+- **Owner:** manage owned venues, courts, schedules and media; soft-deactivate/reactivate eligible unheld time slots; review bookings and revenue; create walk-in bookings; scan booking QRs; report issues and complete eligible checked-in bookings.
 - **Admin:** manage users and the shared sports/venue/court catalogue, and review system bookings, payments, check-ins, and reports supported by the APIs.
 
 The API remains authoritative for identity, ownership, availability, prices, payment state, and booking transitions. Implementation and limitations are described in the [system report](docs/Sport_Court_Booking_System_Report.md).
