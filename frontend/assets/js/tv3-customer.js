@@ -957,7 +957,13 @@
       if (booking.status !== "CHECKED_IN") throw new Error("The booking service has not confirmed check-in.");
       document.querySelector("#verified-state").hidden = false;
       api.text(document.querySelector("#success-code"), booking.booking_code);
-      api.text(document.querySelector("#success-court"), booking.court_name || "Court information unavailable");
+      const info = (!booking.court_name || !booking.venue_name) ? await courtInfo(booking) : null;
+      const courtName = booking.court_name || (info && info.court) || "Court information unavailable";
+      api.text(document.querySelector("#success-court"), courtName);
+      const venueRow = document.querySelector("#success-venue-row");
+      const venueName = booking.venue_name || (info && info.venue) || "";
+      if (venueRow) venueRow.hidden = !venueName;
+      if (venueName) api.text(document.querySelector("#success-venue"), venueName);
       const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ slot_date: null, start_time: booking.start_time, end_time: booking.end_time }];
       api.text(document.querySelector("#success-time"), slots.map(slotDateTime).join(" · "));
       api.showMessage(message, "Check-in verified by the booking service.", "success");
