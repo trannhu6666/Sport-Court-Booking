@@ -712,7 +712,7 @@
         formInput("Name", "name", record && record.name, "text", 'maxlength="100" required') +
         formInput("Address", "address", record && record.address, "text", 'maxlength="255" required', true) +
         formStatusSelect("Status", "status", ["ACTIVE", "INACTIVE"], record && record.status);
-      if (authUser && authUser.role === "OWNER") {
+      if (authUser && ["OWNER", "ADMIN"].indexOf(authUser.role) >= 0) {
         var venueImageSource = venueImagePreviewUrl || (record && record.image_url) || "";
         fields += '<div class="crud-field-full venue-image-manager"><h4 class="fs-6">Venue image</h4>' + (venueImageSource ? '<img class="venue-image-preview" src="' + esc(venueImageSource) + '" alt="Venue image preview" data-venue-image-preview>' : '<div class="venue-image-empty" data-venue-image-empty>No Venue image has been saved.</div>') + '<label class="form-label mt-3" for="venue-image-file">Choose image</label><input class="form-control" id="venue-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-venue-image-file><small class="d-block text-secondary mt-2">JPEG, PNG, WEBP, or GIF; maximum 20 MB. Save the Venue to upload a new image to Cloudinary. Selecting a replacement does not change the saved image until upload succeeds.</small>' + (venueImageFile ? '<small class="d-block text-success mt-1" role="status" data-venue-image-selection>Selected: ' + esc(venueImageFile.name) + ' (preview only)</small>' : '') + '</div>';
       }
@@ -722,7 +722,7 @@
         formInput("Name", "name", record && record.name, "text", 'maxlength="50" required') +
         formInput("Price per hour (VND)", "price_per_hour", record && record.price_per_hour, "number", 'min="0.01" step="0.01" required') +
         formStatusSelect("Status", "status", ["ACTIVE", "MAINTENANCE"], record && record.status);
-      if (authUser && authUser.role === "OWNER") {
+      if (authUser && ["OWNER", "ADMIN"].indexOf(authUser.role) >= 0) {
         fields += '<div class="crud-field-full court-media-manager"><h4 class="fs-6">Court media</h4>' + (editing ? courtMediaGalleryMarkup(record.media) : '<p class="small text-secondary">Choose an image or video now; it will upload after the Court is saved.</p>') + courtMediaPreviewMarkup() + '<label class="form-label mt-3" for="court-media-file">Choose image or video</label><input class="form-control" id="court-media-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" data-court-media-file><div class="form-check mt-2"><input class="form-check-input" id="court-media-primary" type="checkbox" ' + (courtMediaPrimary ? 'checked' : '') + ' data-court-media-primary><label class="form-check-label" for="court-media-primary">Set as primary media</label></div>' + (editing ? '<button class="btn btn-sm btn-outline-primary mt-3" type="button" data-court-media-upload data-court-id="' + esc(record.id) + '">Upload media</button>' : '') + '<small class="d-block text-secondary mt-2">JPEG, PNG, WEBP, GIF, MP4, or WEBM; maximum 20 MB. The Court Service saves uploaded media through its configured Cloudinary account.</small></div>';
       }
     } else if (dataMode === "api" && resource === "slots") {
@@ -2580,8 +2580,9 @@
     }
     var parsed = apiFormValues(form, resource);
     if (parsed.error) { toast(parsed.error); return; }
-    var venueImageToUpload = resource === "venues" && authUser.role === "OWNER" ? venueImageFile : null;
-    var courtMediaToUpload = resource === "courts" && authUser.role === "OWNER" ? courtMediaFile : null;
+    var canUploadMedia = ["OWNER", "ADMIN"].indexOf(authUser.role) >= 0;
+    var venueImageToUpload = resource === "venues" && canUploadMedia ? venueImageFile : null;
+    var courtMediaToUpload = resource === "courts" && canUploadMedia ? courtMediaFile : null;
     if (venueImageToUpload && (!/^image\/(jpeg|png|webp|gif)$/.test(venueImageToUpload.type) || venueImageToUpload.size <= 0 || venueImageToUpload.size > 20 * 1024 * 1024)) {
       toast("Choose a valid JPEG, PNG, WEBP, or GIF image up to 20 MB.");
       return;
@@ -2632,7 +2633,7 @@
     var request = method === "put" ? window.CourtApi.put(path, body) : window.CourtApi.post(path, body);
     request.then(function (savedRecord) {
       if (resource === "venues" || resource === "courts") resourceRecordSaved = true;
-      if (venueImageToUpload && authUser.role === "OWNER" && resource === "venues") {
+      if (venueImageToUpload && resource === "venues") {
         if (!savedRecord || !Number.isInteger(Number(savedRecord.id))) {
           clearVenueImageDraft();
           crudFormState = null;
@@ -2643,7 +2644,7 @@
         crudFormState = { resource: "venues", id: String(savedRecord.id), record: savedRecord };
         crudSaveLabel = "Uploading image...";
         return loadCourtResources(true).then(function () {
-          return window.CourtApi.uploadVenueImage(savedRecord.id, venueImageToUpload);
+          return window.CourtApi.uploadVenueImage(savedRecord.id, venueImageToUpload, authUser.role);
         }).then(function () {
           clearVenueImageDraft();
           crudFormState = null;
@@ -2663,7 +2664,7 @@
         crudFormState = { resource: "courts", id: String(savedRecord.id), record: savedRecord };
         crudSaveLabel = "Uploading media...";
         return loadCourtResources(true).then(function () {
-          return window.CourtApi.uploadCourtMedia(savedRecord.id, courtMediaToUpload, courtMediaPrimary);
+          return window.CourtApi.uploadCourtMedia(savedRecord.id, courtMediaToUpload, courtMediaPrimary, authUser.role);
         }).then(function () {
           clearCourtMediaDraft();
           crudFormState = null;
@@ -2684,7 +2685,7 @@
     }).catch(function (error) {
       crudSavePending = false;
       crudSaveLabel = "";
-      if (venueImageToUpload && resourceRecordSaved && error.status === 500) {
+      if (venueImageToUpload && resourceRecordSaved && error.status === 503) {
         toast("Venue was saved, but image upload is unavailable. Check Court Service Cloudinary configuration, then retry the image upload.");
       } else if (venueImageToUpload && resourceRecordSaved && error.status === 502) {
         toast("Venue was saved, but Cloudinary did not confirm the image upload. The image was not saved; retry after checking the upload service.");
@@ -2925,8 +2926,8 @@
     });
     document.querySelectorAll("[data-court-media-upload]").forEach(function (button) {
       button.addEventListener("click", function () {
-        if (!authUser || authUser.role !== "OWNER" || !window.CourtApi.uploadCourtMedia) {
-          toast("Court media upload is available to the authenticated venue Owner only.");
+        if (!authUser || ["OWNER", "ADMIN"].indexOf(authUser.role) < 0 || !window.CourtApi.uploadCourtMedia) {
+          toast("Court media upload is available to authenticated Owners and Admins.");
           return;
         }
         var form = button.closest("[data-crud-form]");
@@ -2940,7 +2941,7 @@
         button.disabled = true;
         button.textContent = "Uploading...";
         courtMediaPrimary = !!(form.querySelector("[data-court-media-primary]") || {}).checked;
-        window.CourtApi.uploadCourtMedia(button.dataset.courtId, file, courtMediaPrimary).then(function () {
+        window.CourtApi.uploadCourtMedia(button.dataset.courtId, file, courtMediaPrimary, authUser.role).then(function () {
           clearCourtMediaDraft();
           return loadCourtResources(true);
         }).then(function () {

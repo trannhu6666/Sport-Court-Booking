@@ -70,13 +70,14 @@
     });
   }
 
-  function uploadCourtMedia(courtId, file, isPrimary) {
+  function uploadCourtMedia(courtId, file, isPrimary, role) {
     var token = readToken();
     if (!token) return Promise.reject(new ApiError(401, "Bearer token required", "Sign in again before uploading media."));
     var body = new window.FormData();
     body.append("file", file);
     body.append("is_primary", isPrimary ? "true" : "false");
-    return window.fetch(gatewayBasePath + "/api/v1/owner/courts/" + encodeURIComponent(courtId) + "/media", {
+    var scope = role === "ADMIN" ? "admin" : "owner";
+    return window.fetch(gatewayBasePath + "/api/v1/" + scope + "/courts/" + encodeURIComponent(courtId) + "/media", {
       method: "POST",
       headers: { Accept: "application/json", Authorization: "Bearer " + token },
       body: body
@@ -97,12 +98,13 @@
     });
   }
 
-  function uploadVenueImage(venueId, file) {
+  function uploadVenueImage(venueId, file, role) {
     var token = readToken();
     if (!token) return Promise.reject(new ApiError(401, "Bearer token required", "Sign in again before uploading an image."));
     var body = new window.FormData();
     body.append("file", file);
-    return window.fetch(gatewayBasePath + "/api/v1/owner/venues/" + encodeURIComponent(venueId) + "/image", {
+    var scope = role === "ADMIN" ? "admin" : "owner";
+    return window.fetch(gatewayBasePath + "/api/v1/" + scope + "/venues/" + encodeURIComponent(venueId) + "/image", {
       method: "POST",
       headers: { Accept: "application/json", Authorization: "Bearer " + token },
       body: body

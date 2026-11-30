@@ -64,3 +64,32 @@ test("Venue image upload rejects an unconfirmed or non-secure response", async (
 
   await assert.rejects(window.CourtApi.uploadVenueImage(12, { name: "venue.png" }), /did not confirm the saved Venue image/);
 });
+
+test("Admin media uploads use the Admin Gateway routes", async () => {
+  const captured = [];
+  class FormDataMock { append() {} }
+  const window = {
+    ManagementConfig: { gatewayBasePath: "" }, FormData: FormDataMock,
+    AUTH: { getAccessToken: () => "admin-token", setSession() {}, clearSession() {}, hasAccessToken: () => true },
+    fetch: async (url, options) => {
+      captured.push({ url, options });
+      return {
+        status: url.includes("/venues/") ? 200 : 201,
+        ok: true,
+        statusText: "OK",
+        json: async () => url.includes("/venues/")
+          ? { id: 7, image_url: "https://res.cloudinary.com/demo/image/upload/venue.png" }
+          : { id: 9, media_url: "https://res.cloudinary.com/demo/image/upload/court.png" }
+      };
+    }
+  };
+  vm.runInNewContext(fs.readFileSync("frontend/management/assets/js/api.js", "utf8"), { window, URLSearchParams, encodeURIComponent });
+
+  await window.CourtApi.uploadVenueImage(7, { name: "venue.png" }, "ADMIN");
+  await window.CourtApi.uploadCourtMedia(9, { name: "court.png" }, false, "ADMIN");
+
+  assert.equal(captured[0].url, "/api/v1/admin/venues/7/image");
+  assert.equal(captured[1].url, "/api/v1/admin/courts/9/media");
+  assert.equal(captured[0].options.headers.Authorization, "Bearer admin-token");
+  assert.equal(captured[1].options.headers.Authorization, "Bearer admin-token");
+});

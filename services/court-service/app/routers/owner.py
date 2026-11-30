@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import io
+import logging
 from typing import Any, Dict, List, Optional
 import uuid
 from urllib.parse import urlparse
@@ -30,6 +31,7 @@ from app.schemas import (
 from app.security import require_role
 
 router = APIRouter(prefix="/api/v1/owner", tags=["Owner Court Management"])
+logger = logging.getLogger(__name__)
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm"}
@@ -70,7 +72,7 @@ def configure_cloudinary() -> None:
         or not settings.CLOUDINARY_API_SECRET
     ):
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Cloudinary credentials are not configured on Court Service",
         )
     cloudinary.config(
@@ -79,6 +81,121 @@ def configure_cloudinary() -> None:
         api_secret=settings.CLOUDINARY_API_SECRET,
         secure=True,
     )
+
+
+def _read_cloudinary_url(upload_result: Any, expected_resource_type: str) -> str | None:
+    secure_url = upload_result.get("secure_url") if isinstance(upload_result, dict) else None
+    try:
+        parsed = urlparse(secure_url) if isinstance(secure_url, str) else None
+        parsed_port = parsed.port if parsed else None
+    except ValueError:
+        return None
+    path_parts = parsed.path.strip("/").split("/") if parsed else []
+    if (
+        not parsed
+        or parsed.scheme != "https"
+        or parsed.hostname != "res.cloudinary.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed_port is not None
+        or len(path_parts) < 4
+        or path_parts[0] != settings.CLOUDINARY_CLOUD_NAME
+        or path_parts[1] != expected_resource_type
+        or path_parts[2] != "upload"
+    ):
+        return None
+    return secure_url
+
+
+def _cleanup_cloudinary_upload(upload_result: Any, fallback_public_id: str, resource_type: str) -> None:
+    returned_public_id = upload_result.get("public_id") if isinstance(upload_result, dict) else None
+    public_id = returned_public_id if isinstance(returned_public_id, str) and returned_public_id else fallback_public_id
+    try:
+        cloudinary.uploader.destroy(public_id, resource_type=resource_type, invalidate=True)
+    except Exception as exc:
+        logger.warning("Cloudinary cleanup failed (resource_type=%s, error_type=%s)", resource_type, type(exc).__name__)
+
+
+async def save_venue_image(venue: Venue, file: UploadFile, db: Session) -> Venue:
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(400, "Unsupported image format. Allowed: JPEG, PNG, WEBP, GIF")
+    content = await file.read(settings.MAX_UPLOAD_SIZE + 1)
+    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
+        raise HTTPException(400, "Image is empty or exceeds 20MB limit")
+    if detect_image_content_type(content[:32]) != content_type:
+        raise HTTPException(400, "Image signature does not match declared media type")
+
+    configure_cloudinary()
+    public_id = f"venue_{venue.id}_{uuid.uuid4().hex}"
+    try:
+        upload_result = cloudinary.uploader.upload(
+            io.BytesIO(content), folder="soa_venues", public_id=public_id,
+            resource_type="image", overwrite=False,
+        )
+    except Exception:
+        raise HTTPException(502, "Venue image upload failed. Check Cloudinary configuration and try again.") from None
+
+    secure_url = _read_cloudinary_url(upload_result, "image")
+    if not secure_url:
+        _cleanup_cloudinary_upload(upload_result, public_id, "image")
+        raise HTTPException(502, "Cloudinary did not return a valid secure image URL")
+
+    venue.image_url = secure_url
+    venue.updated_at = datetime.utcnow()
+    try:
+        db.commit()
+        db.refresh(venue)
+    except Exception:
+        db.rollback()
+        _cleanup_cloudinary_upload(upload_result, public_id, "image")
+        raise HTTPException(500, "Venue image could not be saved. Retry the upload.") from None
+    return venue
+
+
+async def save_court_media(court: Court, file: UploadFile, is_primary: bool, db: Session) -> CourtMedia:
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES and content_type not in ALLOWED_VIDEO_TYPES:
+        raise HTTPException(400, "Unsupported media format. Allowed: JPEG, PNG, WEBP, GIF, MP4, WEBM")
+    content = await file.read(settings.MAX_UPLOAD_SIZE + 1)
+    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
+        raise HTTPException(400, "File is empty or exceeds 20MB limit")
+
+    detected_type = detect_media_type(content[:32])
+    expected_type = "IMAGE" if content_type in ALLOWED_IMAGE_TYPES else "VIDEO"
+    if detected_type != expected_type:
+        raise HTTPException(400, "File signature does not match declared media type")
+
+    configure_cloudinary()
+    resource_type = "image" if detected_type == "IMAGE" else "video"
+    public_id = f"court_{court.id}_{uuid.uuid4().hex}"
+    try:
+        upload_result = cloudinary.uploader.upload(
+            io.BytesIO(content), folder="soa_courts", public_id=public_id,
+            resource_type=resource_type, overwrite=False,
+        )
+    except Exception:
+        raise HTTPException(502, "Court media upload failed. Check Cloudinary configuration and try again.") from None
+
+    secure_url = _read_cloudinary_url(upload_result, resource_type)
+    if not secure_url:
+        _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
+        raise HTTPException(502, "Cloudinary did not return a valid secure media URL")
+
+    if is_primary:
+        db.query(CourtMedia).filter(CourtMedia.court_id == court.id).update({"is_primary": False})
+    media = CourtMedia(
+        court_id=court.id, media_url=secure_url, media_type=detected_type, is_primary=is_primary,
+    )
+    db.add(media)
+    try:
+        db.commit()
+        db.refresh(media)
+    except Exception:
+        db.rollback()
+        _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
+        raise HTTPException(500, "Court media could not be saved. Retry the upload.") from None
+    return media
 
 
 def get_owned_venue(db: Session, venue_id: int, owner_id: int) -> Venue:
@@ -227,38 +344,7 @@ async def upload_venue_image(
     db: Session = Depends(get_db),
 ):
     venue = get_owned_venue(db, venue_id, user["user_id"])
-    content_type = (file.content_type or "").lower()
-    if content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(400, "Unsupported image format. Allowed: JPEG, PNG, WEBP, GIF")
-    content = await file.read()
-    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
-        raise HTTPException(400, "Image is empty or exceeds 20MB limit")
-    if detect_image_content_type(content[:32]) != content_type:
-        raise HTTPException(400, "Image signature does not match declared media type")
-
-    configure_cloudinary()
-    public_id = f"venue_{venue_id}_{uuid.uuid4().hex}"
-    try:
-        upload_result = cloudinary.uploader.upload(
-            io.BytesIO(content), folder="soa_venues", public_id=public_id,
-            resource_type="image", overwrite=False,
-        )
-    except Exception:
-        raise HTTPException(502, "Venue image upload failed. Check Cloudinary configuration and try again.") from None
-
-    secure_url = upload_result.get("secure_url") if isinstance(upload_result, dict) else None
-    parsed_url = urlparse(secure_url) if isinstance(secure_url, str) else None
-    if not parsed_url or parsed_url.scheme != "https" or parsed_url.hostname != "res.cloudinary.com":
-        raise HTTPException(502, "Cloudinary did not return a valid secure image URL")
-
-    venue.image_url = secure_url
-    venue.updated_at = datetime.utcnow()
-    try:
-        db.commit()
-        db.refresh(venue)
-    except Exception:
-        db.rollback()
-        raise HTTPException(500, "Venue image could not be saved. Retry the upload.") from None
+    venue = await save_venue_image(venue, file, db)
     return VenueOut(
         id=venue.id, owner_id=venue.owner_id, name=venue.name, status=venue.status,
         address=venue.address, image_url=venue.image_url, created_at=venue.created_at,
@@ -360,70 +446,8 @@ async def upload_court_media(
     user: Dict[str, Any] = Depends(require_role("OWNER")),
     db: Session = Depends(get_db),
 ):
-    get_owned_court(db, court_id, user["user_id"])
-
-    content_type = (file.content_type or "").lower()
-    if content_type not in ALLOWED_IMAGE_TYPES and content_type not in ALLOWED_VIDEO_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported media format. Allowed: JPEG, PNG, WEBP, GIF, MP4, WEBM",
-        )
-
-    content = await file.read()
-    if not content or len(content) > settings.MAX_UPLOAD_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File is empty or exceeds 20MB limit",
-        )
-
-    detected_type = detect_media_type(content[:32])
-    expected_type = "IMAGE" if content_type in ALLOWED_IMAGE_TYPES else "VIDEO"
-    if detected_type != expected_type:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File signature does not match declared media type",
-        )
-
-    configure_cloudinary()
-    resource_type = "image" if detected_type == "IMAGE" else "video"
-    public_id = f"court_{court_id}_{uuid.uuid4().hex}"
-
-    try:
-        upload_result = cloudinary.uploader.upload(
-            io.BytesIO(content),
-            folder="soa_courts",
-            public_id=public_id,
-            resource_type=resource_type,
-            overwrite=False,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Cloudinary upload failed: {str(exc)}",
-        )
-
-    secure_url = upload_result.get("secure_url")
-    if not secure_url:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Cloudinary did not return a secure URL",
-        )
-
-    if is_primary:
-        db.query(CourtMedia).filter(CourtMedia.court_id == court_id).update(
-            {"is_primary": False}
-        )
-
-    media = CourtMedia(
-        court_id=court_id,
-        media_url=secure_url,
-        media_type=detected_type,
-        is_primary=is_primary,
-    )
-    db.add(media)
-    db.commit()
-    db.refresh(media)
-    return media
+    court = get_owned_court(db, court_id, user["user_id"])
+    return await save_court_media(court, file, is_primary, db)
 
 
 @router.post(

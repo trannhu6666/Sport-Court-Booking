@@ -63,6 +63,14 @@
     } catch (_) { return ""; }
   }
 
+  function safeVenueImageUrl(imageUrl) {
+    if (typeof imageUrl !== "string" || !imageUrl) return "";
+    try {
+      var url = new URL(imageUrl, window.location.origin);
+      return url.protocol === "https:" ? url.href : "";
+    } catch (_) { return ""; }
+  }
+
   function bindImageFallbacks(host) {
     host.querySelectorAll("img[data-court-image]").forEach(function (img) {
       img.addEventListener("error", function () {
@@ -77,8 +85,8 @@
   function venueCard(venue, compact, detailPrefix) {
     var activeCourts = (venue.courts || []).filter(function (court) { return court.status === "ACTIVE"; });
     if (!activeCourts.length) return "";
-    var imageUrl = activeCourts.map(function (court) { return safeImageUrl(court.media); }).find(Boolean) || "";
-    var image = imageUrl ? '<img data-court-image class="cb-venue-image mb-3" src="' + escape(imageUrl) + '" alt="Sports court at ' + escape(venue.name) + '" loading="lazy">' : '<div class="cb-court-image-placeholder mb-3" aria-label="Venue image unavailable"><i class="bi bi-image" aria-hidden="true"></i><span>Venue photo unavailable</span></div>';
+    var imageUrl = safeVenueImageUrl(venue.image_url) || activeCourts.map(function (court) { return safeImageUrl(court.media); }).find(Boolean) || "";
+    var image = imageUrl ? '<img data-court-image class="cb-venue-image mb-3" src="' + escape(imageUrl) + '" alt="Sports venue ' + escape(venue.name) + '" loading="lazy">' : '<div class="cb-court-image-placeholder mb-3" aria-label="Venue image unavailable"><i class="bi bi-image" aria-hidden="true"></i><span>Venue photo unavailable</span></div>';
     return '<div class="col-md-6 col-xl-4"><article class="cb-card h-100 p-3">' + image + '<div class="cb-eyebrow">' + escape(activeCourts.length) + ' active court' + (activeCourts.length === 1 ? "" : "s") + '</div><h3 class="h5 mt-2">' + escape(venue.name) + '</h3><p class="text-secondary mb-3">' + escape(venue.address || "Location unavailable") + '</p><div class="d-grid gap-2">' + activeCourts.slice(0, compact ? 2 : activeCourts.length).map(function (court) {
       return '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span class="badge text-bg-light">' + escape(court.name) + (court.sport_name ? " · " + escape(court.sport_name) : "") + '</span><span class="small text-secondary">' + escape(money(court.price_per_hour)) + '/hour</span></div>';
     }).join("") + '</div><a class="btn btn-success btn-sm mt-3" href="' + (detailPrefix || "") + 'court-detail.html?venue_id=' + encodeURIComponent(venue.id) + '">View courts and times</a></article></div>';
@@ -175,6 +183,7 @@
     var venueId = params.get("venue_id");
     var initialCourtId = params.get("court_id");
     var list = document.querySelector("[data-court-detail-list]");
+    var venueImage = document.querySelector("[data-court-venue-image]");
     var dateInput = document.getElementById("slot-date");
     var slotPicker = document.querySelector("[data-slot-picker]");
     var slotMessage = document.querySelector("[data-slot-message]");
@@ -376,6 +385,11 @@
       var courts = venue.courts.filter(function (court) { return court.status === "ACTIVE"; });
       document.getElementById("court-detail-title").textContent = venue.name;
       document.querySelector("[data-court-venue-address]").textContent = venue.address;
+      var venueImageUrl = safeVenueImageUrl(venue.image_url);
+      if (venueImage) {
+        venueImage.hidden = !venueImageUrl;
+        if (venueImageUrl) venueImage.src = venueImageUrl;
+      }
       list.innerHTML = courts.map(function (court) {
         var mediaUrl = safeImageUrl(court.media);
         var image = mediaUrl ? '<img data-court-image class="img-fluid rounded mb-3 cb-court-photo" src="' + escape(mediaUrl) + '" alt="Court at ' + escape(venue.name) + '" loading="lazy">' : '<div class="cb-court-image-placeholder mb-3"><i class="bi bi-image" aria-hidden="true"></i><span>Court image unavailable</span></div>';
@@ -383,7 +397,7 @@
       }).join("") || '<div class="col-12"><p class="alert alert-light">This venue has no active courts available for public booking.</p></div>';
       detailHost.hidden = false;
       setMessage(message, "Choose a court to view available times.");
-      bindImageFallbacks(list);
+      bindImageFallbacks(detailHost);
       if (initialCourtId) {
         var button = Array.from(list.querySelectorAll("[data-view-slots]")).find(function (item) { return String(JSON.parse(item.dataset.court).id) === initialCourtId; });
         if (button) button.click();

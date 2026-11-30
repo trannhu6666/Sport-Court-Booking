@@ -1,11 +1,12 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.config import settings
 from app.models import Court, CourtReview, SportCategory, Venue
+from app.routers.owner import save_court_media, save_venue_image
 from app.routers.public import serialize_court
 from app.schemas import (
     CourtOut,
@@ -14,6 +15,7 @@ from app.schemas import (
     CourtUpdate,
     ReviewModerateIn,
     ReviewOut,
+    MediaOut,
     SportCreate,
     SportOut,
     SportUpdate,
@@ -128,6 +130,24 @@ def admin_update_venue(
     )
 
 
+@router.post("/venues/{venue_id}/image", response_model=VenueOut)
+async def admin_upload_venue_image(
+    venue_id: int,
+    file: UploadFile = File(...),
+    user: Dict[str, Any] = Depends(require_role("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    venue = db.query(Venue).filter(Venue.id == venue_id).first()
+    if venue is None:
+        raise HTTPException(404, "Venue not found")
+    venue = await save_venue_image(venue, file, db)
+    return VenueOut(
+        id=venue.id, owner_id=venue.owner_id, name=venue.name, status=venue.status,
+        address=venue.address, image_url=venue.image_url, created_at=venue.created_at,
+        updated_at=venue.updated_at, courts=[],
+    )
+
+
 @router.post("/venues/{venue_id}/courts", response_model=CourtOut, status_code=status.HTTP_201_CREATED)
 def admin_create_court(
     venue_id: int,
@@ -175,6 +195,20 @@ def admin_update_court(
     db.commit()
     refreshed = db.query(Court).options(joinedload(Court.sport_category), joinedload(Court.media)).filter(Court.id == court_id).first()
     return serialize_court(refreshed)
+
+
+@router.post("/courts/{court_id}/media", response_model=MediaOut, status_code=status.HTTP_201_CREATED)
+async def admin_upload_court_media(
+    court_id: int,
+    file: UploadFile = File(...),
+    is_primary: bool = Form(default=False),
+    user: Dict[str, Any] = Depends(require_role("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    court = db.query(Court).filter(Court.id == court_id).first()
+    if court is None:
+        raise HTTPException(404, "Court not found")
+    return await save_court_media(court, file, is_primary, db)
 
 
 @router.patch("/venues/{venue_id}/status", response_model=VenueOut)

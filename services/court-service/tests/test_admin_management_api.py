@@ -224,8 +224,13 @@ def test_owner_image_upload_persists_only_cloudinary_secure_url_and_replaces_pri
             db.flush()
             court = Court(venue_id=venue.id, sport_category_id=1, name="Court A", price_per_hour=100000, status="ACTIVE")
             db.add(court)
+            other_venue = Venue(owner_id=2, name="Other Owner Venue", address="Address", status="ACTIVE")
+            db.add(other_venue)
+            db.flush()
+            other_court = Court(venue_id=other_venue.id, sport_category_id=1, name="Other Court", price_per_hour=100000, status="ACTIVE")
+            db.add(other_court)
             db.commit()
-            court_id = court.id
+            court_id, other_court_id = court.id, other_court.id
 
         png = b"\x89PNG\r\n\x1a\n" + b"test-image-bytes"
         first = client.post(
@@ -244,6 +249,12 @@ def test_owner_image_upload_persists_only_cloudinary_secure_url_and_replaces_pri
             data={"is_primary": "true"},
         )
         assert second.status_code == 201, second.text
+        forbidden = client.post(
+            f"/api/v1/owner/courts/{other_court_id}/media",
+            files={"file": ("court.png", png, "image/png")},
+        )
+        assert forbidden.status_code == 403
+        assert len(uploads) == 2
         with factory() as db:
             media = db.query(CourtMedia).order_by(CourtMedia.id).all()
             assert [(item.media_url, item.is_primary) for item in media] == [
@@ -253,6 +264,26 @@ def test_owner_image_upload_persists_only_cloudinary_secure_url_and_replaces_pri
     finally:
         client.close()
         engine.dispose()
+
+
+def test_cloudinary_url_validation_requires_secure_matching_delivery_url(monkeypatch):
+    from app.routers import owner
+
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(CLOUDINARY_CLOUD_NAME="test-cloud"))
+    assert owner._read_cloudinary_url(
+        {"secure_url": "https://res.cloudinary.com/test-cloud/image/upload/venue.png"}, "image"
+    ) == "https://res.cloudinary.com/test-cloud/image/upload/venue.png"
+    for url, resource_type in (
+        ("http://res.cloudinary.com/test-cloud/image/upload/venue.png", "image"),
+        ("https://example.test/test-cloud/image/upload/venue.png", "image"),
+        ("https://res.cloudinary.com/other-cloud/image/upload/venue.png", "image"),
+        ("https://res.cloudinary.com/test-cloud/video/upload/court.mp4", "image"),
+        ("https://res.cloudinary.com/test-cloud/image/upload", "image"),
+        ("https://user@res.cloudinary.com/test-cloud/image/upload/venue.png", "image"),
+        ("https://[invalid/test-cloud/image/upload/venue.png", "image"),
+    ):
+        assert owner._read_cloudinary_url({"secure_url": url}, resource_type) is None
+    assert owner._read_cloudinary_url({"secure_url": "https://res.cloudinary.com:invalid/test-cloud/image/upload/a.png"}, "image") is None
 
 
 def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(monkeypatch, tmp_path):
@@ -265,6 +296,8 @@ def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(mo
     ))
     monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
     calls = []
+    cleanup_calls = []
+    monkeypatch.setattr(owner.cloudinary.uploader, "destroy", lambda public_id, **kwargs: cleanup_calls.append((public_id, kwargs)))
 
     def fail_upload(*_args, **_kwargs):
         calls.append(True)
@@ -288,21 +321,33 @@ def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(mo
         assert invalid.status_code == 400
         assert calls == []
 
+        oversized = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court.png", b"\x89PNG\r\n\x1a\n" + b"x" * 1025, "image/png")},
+        )
+        assert oversized.status_code == 400
+        assert calls == []
+
         failed = client.post(
             f"/api/v1/owner/courts/{court_id}/media",
             files={"file": ("court.png", b"\x89PNG\r\n\x1a\nvalid-signature", "image/png")},
         )
         assert failed.status_code == 502
+        assert "provider unavailable" not in failed.text
         with factory() as db:
             assert db.query(CourtMedia).count() == 0
         assert calls == [True]
 
-        monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda *_args, **_kwargs: {"url": "insecure-url-only"})
+        monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda *_args, **_kwargs: {
+            "url": "insecure-url-only", "public_id": "soa_courts/invalid-upload"
+        })
         missing_secure_url = client.post(
             f"/api/v1/owner/courts/{court_id}/media",
             files={"file": ("court.png", b"\x89PNG\r\n\x1a\nvalid-signature", "image/png")},
         )
         assert missing_secure_url.status_code == 502
+        assert cleanup_calls[-1][0] == "soa_courts/invalid-upload"
+        assert cleanup_calls and cleanup_calls[-1][1]["resource_type"] == "image"
         with factory() as db:
             assert db.query(CourtMedia).count() == 0
     finally:
@@ -319,7 +364,7 @@ def test_owner_venue_image_upload_saves_and_returns_cloudinary_image(monkeypatch
     monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
     uploads = []
     monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda _stream, **kwargs: uploads.append(kwargs) or {
-        "secure_url": "https://res.cloudinary.com/test-cloud/image/upload/venue.png"
+        "secure_url": f"https://res.cloudinary.com/test-cloud/image/upload/venue-{len(uploads)}.png"
     })
     try:
         with factory() as db:
@@ -334,12 +379,18 @@ def test_owner_venue_image_upload_saves_and_returns_cloudinary_image(monkeypatch
             files={"file": ("venue.png", image, "image/png")},
         )
         assert response.status_code == 200, response.text
-        assert response.json()["image_url"] == "https://res.cloudinary.com/test-cloud/image/upload/venue.png"
+        assert response.json()["image_url"] == "https://res.cloudinary.com/test-cloud/image/upload/venue-1.png"
         assert uploads[0]["folder"] == "soa_venues"
         assert uploads[0]["resource_type"] == "image"
+        replacement = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("venue-replacement.png", image, "image/png")},
+        )
+        assert replacement.status_code == 200, replacement.text
+        assert replacement.json()["image_url"] == "https://res.cloudinary.com/test-cloud/image/upload/venue-2.png"
         with factory() as db:
-            assert db.get(Venue, venue_id).image_url == response.json()["image_url"]
-        assert client.get("/api/v1/owner/venues").json()[0]["image_url"] == response.json()["image_url"]
+            assert db.get(Venue, venue_id).image_url == replacement.json()["image_url"]
+        assert client.get("/api/v1/owner/venues").json()[0]["image_url"] == replacement.json()["image_url"]
     finally:
         client.close()
         engine.dispose()
@@ -383,10 +434,60 @@ def test_owner_venue_image_upload_checks_ownership_signature_and_cloudinary_conf
             f"/api/v1/owner/venues/{venue_id}/image",
             files={"file": ("venue.png", b"\x89PNG\r\n\x1a\nvalid-image", "image/png")},
         )
-        assert configured_missing.status_code == 500
+        assert configured_missing.status_code == 503
         assert uploads == []
         with factory() as db:
             assert db.get(Venue, venue_id).image_url is None
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_admin_can_upload_venue_image_and_court_media_but_owner_cannot_use_admin_routes(monkeypatch, tmp_path):
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="ADMIN")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", lambda _stream, **kwargs: {
+        "secure_url": f"https://res.cloudinary.com/test-cloud/{kwargs['resource_type']}/upload/asset.png"
+    })
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=2, name="Managed Venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Managed Court", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.commit()
+            venue_id, court_id = venue.id, court.id
+
+        png = b"\x89PNG\r\n\x1a\n" + b"valid-image"
+        venue_response = client.post(
+            f"/api/v1/admin/venues/{venue_id}/image",
+            files={"file": ("venue.png", png, "image/png")},
+        )
+        media_response = client.post(
+            f"/api/v1/admin/courts/{court_id}/media",
+            files={"file": ("court.png", png, "image/png")},
+            data={"is_primary": "true"},
+        )
+        assert venue_response.status_code == 200, venue_response.text
+        assert media_response.status_code == 201, media_response.text
+        assert venue_response.json()["image_url"].startswith("https://res.cloudinary.com/")
+        assert media_response.json()["media_url"].startswith("https://res.cloudinary.com/")
+
+        from app.security import get_current_user
+        client.app.dependency_overrides[get_current_user] = lambda: {"user_id": 1, "role": "OWNER"}
+        assert client.post(
+            f"/api/v1/admin/venues/{venue_id}/image",
+            files={"file": ("venue.png", png, "image/png")},
+        ).status_code == 403
+        assert client.post(
+            f"/api/v1/admin/courts/{court_id}/media",
+            files={"file": ("court.png", png, "image/png")},
+        ).status_code == 403
     finally:
         client.close()
         engine.dispose()

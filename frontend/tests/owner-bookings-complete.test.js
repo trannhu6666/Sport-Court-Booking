@@ -123,7 +123,7 @@ test("Owner Court form shows persisted media upload on create and edit and keeps
   assert.match(app, /court-media-manager/);
   assert.match(app, /data-court-media-file/);
   assert.match(app, /courtMediaToUpload/);
-  assert.match(app, /uploadCourtMedia\(savedRecord\.id, courtMediaToUpload, courtMediaPrimary\)/);
+  assert.match(app, /uploadCourtMedia\(savedRecord\.id, courtMediaToUpload, courtMediaPrimary, authUser\.role\)/);
   assert.match(app, /selected file is retained so you can retry/);
 });
 
