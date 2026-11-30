@@ -155,7 +155,8 @@ configure_integrations() {
   else
     printf 'No text editor was found. Open .env manually; the file was not changed.\n'
   fi
-  printf 'Optional integrations are disabled unless configured. Restart the relevant service after editing .env.\n'
+  printf 'Optional integrations are disabled unless configured. After changing .env, recreate the relevant service with: docker compose up -d --no-deps <service>.\n'
+  printf 'A plain docker compose restart does not reload changed environment variables.\n'
 }
 
 while true; do

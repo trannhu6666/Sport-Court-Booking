@@ -60,6 +60,8 @@ Optional integrations are disabled or use local defaults unless configured:
 
 Use URL-safe characters for database passwords because service connection URLs are assembled from Compose environment variables. Never commit real credentials or use demo credentials outside a disposable development environment.
 
+After changing `.env`, recreate the affected service so Docker Compose applies the new environment, for example `docker compose up -d --no-deps payment-service`. A plain `docker compose restart` restarts the existing container without reloading changed environment variables.
+
 ## Accessing the application
 
 With default ports, open:

@@ -236,6 +236,7 @@ if defined RUNNING_SERVICES (echo Exiting; one or more project services remain r
 exit /b 0
 :configure
 notepad .env
-echo Optional integrations are disabled unless configured. Restart the relevant service after editing .env.
+echo Optional integrations are disabled unless configured. After changing .env, recreate the relevant service with: docker compose up -d --no-deps ^<service^>.
+echo A plain docker compose restart does not reload changed environment variables.
 pause
 goto menu
