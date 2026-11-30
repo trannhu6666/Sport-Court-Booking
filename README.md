@@ -82,25 +82,19 @@ Both scripts offer the same actions:
 | --- | --- |
 | 1 | Open Management UI (sign-in appears when no session exists) |
 | 2 | Open Customer sign-in |
-| 3 | Open Auth, Court, Booking, and Payment API documentation |
-| 4 | Open Mailpit inbox |
-| 5 | Display demo accounts |
-| 6 | Show Compose service status |
-| 7 | View logs for an allowlisted service, including migration and seed jobs |
-| 8 | Restart application services and wait for health |
-| 9 | Stop this Compose project after confirmation, keeping named volumes |
-| 10 | Start databases/Mailpit, wait for database health, then start application services |
-| 11 | Configure real Gmail SMTP |
-| 12 | Configure Google Login Client ID or disable Google Login |
-| 13 | Configure VNPay Sandbox |
-| 14 | Configure Cloudinary |
-| 15 | Enable/disable Demo Check-in Mode |
-| 16 | Restore Mailpit as the email transport |
-| Q | Exit without stopping services |
+| 3 | Open Mailpit inbox |
+| 4 | Display demo accounts |
+| 5 | Configure Booking email: local Mailpit or real Gmail SMTP |
+| 6 | Configure Google Login Client ID or disable Google Login |
+| 7 | Configure VNPay Sandbox |
+| 8 | Configure Cloudinary |
+| 9 | Enable/disable Demo Check-in Mode |
+| 10 | Stop this Compose project after confirmation, keeping named volumes |
+| 0 | Exit without stopping services |
 
 Configuration prompts update only their corresponding `.env` keys and preserve unrelated lines. Secret inputs are hidden and are not printed. A configuration change offers to recreate only the consuming service with `--no-deps`; declining leaves the value saved but unapplied until that service is recreated. A normal container restart does not reload changed environment values.
 
-To open Setup again later, run `setup.bat` on Windows or `chmod +x setup.sh && ./setup.sh` on Linux/macOS. Startup/health checks run before the menu; choosing Q does not stop services.
+To open Setup again later, run `setup.bat` on Windows or `chmod +x setup.sh && ./setup.sh` on Linux/macOS. Startup/health checks run before the menu; choosing `0` does not stop services. To start a stopped project, rerun Setup; it reuses the Compose project and retains named volumes.
 
 ## Demo accounts
 
@@ -136,11 +130,11 @@ Host ports can be changed in `.env`; the Setup menu reads published ports from C
 
 | Integration | Default / purpose | Configuration and verification |
 | --- | --- | --- |
-| Mailpit | Local SMTP capture at `mailpit:1025`; no external email is sent. | Menu options 11/16 configure Booking SMTP. Inspect messages at `http://localhost:8025`. |
-| Real Gmail SMTP | Optional confirmation/notification email. | Create a Gmail App Password; never enter a normal account password. Configure address and App Password in option 11. Booking consumes `BOOKING_SMTP_*`. Option 16 restores Mailpit. |
-| Google Login | Optional browser Google Identity Services credential verified by Auth. | Create an OAuth Web Client, authorize the local JavaScript origin (normally `http://localhost:8080`), and set `GOOGLE_CLIENT_ID` in option 12. Current Auth uses a browser Client ID; no client secret or custom callback URL is read. |
-| VNPay Sandbox | Optional redirect payment provider; MOCK is available without it. | Obtain Sandbox merchant credentials and configure option 13. Return/IPN URLs must reach the public Gateway; local callbacks need a public HTTPS tunnel. Payment validates signed callbacks server-side; browser Return alone is not proof of payment. No real Sandbox transaction is claimed here. |
-| Cloudinary | Optional hosted Venue image/Court media storage. | Configure option 14 with credentials whose API key has upload/create permission. Court consumes `CLOUDINARY_*`. Earlier runtime validation found the configured account lacked create permission, so a permitted key is required for successful upload verification. |
+| Mailpit | Local SMTP capture at `mailpit:1025`; no external email is sent. | Option 5 → Use local Mailpit. Inspect messages at `http://localhost:8025`. |
+| Real Gmail SMTP | Optional confirmation/notification email. | Create a Gmail App Password; never enter a normal account password. Select option 5 → Configure real Gmail. Booking consumes `BOOKING_SMTP_*`. |
+| Google Login | Optional browser Google Identity Services credential verified by Auth. | Create an OAuth Web Client, authorize the local JavaScript origin (normally `http://localhost:8080`), and set `GOOGLE_CLIENT_ID` in option 6. Current Auth uses a browser Client ID; no client secret or custom callback URL is read. |
+| VNPay Sandbox | Optional redirect payment provider; MOCK is available without it. | Obtain Sandbox merchant credentials and configure option 7. Return/IPN URLs must reach the public Gateway; local callbacks need a public HTTPS tunnel. Payment validates signed callbacks server-side; browser Return alone is not proof of payment. No real Sandbox transaction is claimed here. |
+| Cloudinary | Optional hosted Venue image/Court media storage. | Configure option 8 with credentials whose API key has upload/create permission. Court consumes `CLOUDINARY_*`. Earlier runtime validation found the configured account lacked create permission, so a permitted key is required for successful upload verification. |
 
 Blank optional settings keep their features unavailable rather than fabricating success. Keep credentials out of source code and reports.
 
@@ -148,7 +142,7 @@ Blank optional settings keep their features unavailable rather than fabricating 
 
 After successful payment and Booking confirmation, a Customer can view a booking QR. An authorized Owner scans/submits the token. Booking checks payment and booking state, QR validity and one-time use, and verifies venue ownership.
 
-Normal mode enforces the configured QR check-in time window. `BOOKING_DEMO_CHECKIN_MODE=false` by default. Option 15 updates `.env` and offers to recreate Booking Service. Enabled mode bypasses only the time-window check; payment, required booking status, token validity, ownership, and one-time-use checks remain enabled. This is a Booking Service setting, not a per-booking/user setting.
+Normal mode enforces the configured QR check-in time window. `BOOKING_DEMO_CHECKIN_MODE=false` by default. Option 9 updates `.env` and offers to recreate Booking Service. Enabled mode bypasses only the time-window check; payment, required booking status, token validity, ownership, and one-time-use checks remain enabled. This is a Booking Service setting, not a per-booking/user setting.
 
 ## Services and ports
 
@@ -173,7 +167,7 @@ docker compose restart auth-service court-service booking-service payment-servic
 docker compose stop
 ```
 
-`docker compose stop` retains volumes. Do not use `docker compose down -v`; that deletes persistent project data. The Setup menu's Start action waits for databases and then starts application services; Compose may also run their configured migration and demo-seed dependencies. Migrations are version/checksum tracked, and demo seed is designed for sequential reruns. Start does not reset volumes or clear existing data.
+`docker compose stop` retains volumes. Do not use `docker compose down -v`; that deletes persistent project data. Rerunning Setup starts the existing Compose project and waits for health; Compose may also run configured migration and demo-seed dependencies. Migrations are version/checksum tracked, and demo seed is designed for sequential reruns. Setup does not reset volumes or clear existing data.
 
 ## Logs and troubleshooting
 
@@ -195,7 +189,7 @@ docker compose logs --tail 100 demo-seed
 
 ```text
 database/                  Per-service schema, migrations, and demo seed
-docs/                      System report, diagrams, and retained project evidence
+docs/                      Comprehensive system report and diagrams
 frontend/                  Shared Customer and Management application
 gateway/                   Nginx public routing
 services/auth-service/     Authentication, users, JWT, and roles
@@ -234,7 +228,4 @@ Service tests primarily use isolated fixtures/mocks. They do not establish live 
 ## Documentation
 
 - [Comprehensive system report](docs/Sport_Court_Booking_System_Report.md)
-- [API endpoints](docs/api-endpoints.md)
-- [Integration guides](docs/integration/README.md)
-- [Seed data guide](docs/setup/SEED_DATA.md)
-- [Frontend guide](docs/frontend-ui-guide.md)
+- [System diagrams](docs/diagrams/)

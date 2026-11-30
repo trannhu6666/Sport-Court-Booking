@@ -153,35 +153,30 @@ EOF
 
 show_demo_accounts
 while true; do
-  printf '\n=== Sport Court Booking ===\n'
-  printf '1) Open Management UI\n2) Open Customer UI\n3) Open API documentation\n4) Open Mailpit\n5) Show demo accounts\n6) Check service health\n7) View service logs\n8) Restart application services\n9) Stop services (keep volumes)\n10) Start services\n11) Configure real Gmail\n12) Configure Google Login\n13) Configure VNPay Sandbox\n14) Configure Cloudinary\n15) Enable/Disable Demo Check-in Mode\n16) Restore local Mailpit email\nQ) Exit without stopping services\n'
+  printf '\n=== Sport Court Booking Setup ===\n'
+  printf '1) Open Management UI (sign-in appears when no session exists)\n2) Open Customer sign-in\n3) Open Mailpit inbox\n4) Display demo accounts\n5) Configure Gmail (Mailpit / Real SMTP)\n6) Configure Google Login / Disable Google Login\n7) Configure VNPay Sandbox\n8) Configure Cloudinary\n9) Enable / Disable Demo Check-in Mode\n10) Stop Services (keep volumes)\n0) Exit without stopping services\n'
   read -r -p 'Select an option: ' option
   case "$option" in
     1|m|M)
       port="$(port_for nginx-gateway 8080 8080)"; open_url "http://localhost:${port}/management/index.html" ;;
     2|c|C)
       port="$(port_for nginx-gateway 8080 8080)"; open_url "http://localhost:${port}/customer/sign-in.html" ;;
-    3|d|D)
-      for entry in 'auth-service 8001' 'court-service 8002' 'booking-service 8003' 'payment-service 8004'; do
-        read -r service container_port <<< "$entry"
-        port="$(port_for "$service" "$container_port" "$container_port")"
-        open_url "http://localhost:${port}/docs"
-      done ;;
-    4|l|L)
+    3)
       port="$(port_for mailpit 8025 8025)"; open_url "http://localhost:${port}" ;;
-    5|a|A) show_demo_accounts ;;
-    6|h|H) docker compose ps ;;
-    7|v|V)
-      read -r -p 'Service name (auth-service, court-service, booking-service, payment-service, nginx-gateway, mailpit, auth-db, court-db, booking-db, payment-db, db-migrations, demo-seed): ' service
-      case "$service" in auth-service|court-service|booking-service|payment-service|nginx-gateway|mailpit|auth-db|court-db|booking-db|payment-db|db-migrations|demo-seed) docker compose logs --tail 100 "$service" ;; *) printf 'Unknown service.\n' ;; esac ;;
-    8|r|R)
-      if docker compose restart auth-service court-service booking-service payment-service nginx-gateway mailpit; then
-        if wait_healthy; then printf 'Application services restarted and healthy.\n'
-        else printf 'ERROR: Restart command succeeded, but one or more services are unhealthy.\n' >&2; fi
-      else
-        printf 'ERROR: Application service restart failed; check service status and logs.\n' >&2
-      fi ;;
-    9|s|S)
+    4) show_demo_accounts ;;
+    5)
+      printf 'Configure Booking email delivery:\n1) Use local Mailpit (default)\n2) Configure real Gmail SMTP\n0) Cancel\n'
+      read -r -p 'Select an option: ' email_option
+      case "$email_option" in
+        1) bash "$ROOT_DIR/scripts/setup-config.sh" mailpit || printf 'Mailpit configuration or service recreation did not complete.\n' >&2 ;;
+        2) bash "$ROOT_DIR/scripts/setup-config.sh" gmail || printf 'Gmail configuration or service recreation did not complete.\n' >&2 ;;
+        *) printf 'Email configuration cancelled.\n' ;;
+      esac ;;
+    6) bash "$ROOT_DIR/scripts/setup-config.sh" google || printf 'Google configuration or service recreation did not complete.\n' >&2 ;;
+    7) bash "$ROOT_DIR/scripts/setup-config.sh" vnpay || printf 'VNPay configuration or service recreation did not complete.\n' >&2 ;;
+    8) bash "$ROOT_DIR/scripts/setup-config.sh" cloudinary || printf 'Cloudinary configuration or service recreation did not complete.\n' >&2 ;;
+    9) bash "$ROOT_DIR/scripts/setup-config.sh" checkin || printf 'Demo Check-in Mode configuration or service recreation did not complete.\n' >&2 ;;
+    10)
       read -r -p 'Stop project services now? Named volumes will be retained. [y/N] ' answer
       if [[ "$answer" =~ ^[Yy]$ ]]; then
         if docker compose stop; then
@@ -189,28 +184,7 @@ while true; do
           else printf 'ERROR: Stop returned success but service state could not be confirmed as fully stopped.\n' >&2; docker compose ps --all; fi
         else printf 'ERROR: Could not stop all project services. Check service status.\n' >&2; fi
       fi ;;
-    10)
-      if docker compose start auth-db court-db booking-db payment-db mailpit; then
-        if wait_databases_healthy; then
-          if docker compose start auth-service court-service booking-service payment-service nginx-gateway; then
-            if wait_healthy; then printf 'Services started and healthy; Compose also ran the configured migration and seed dependencies.\n'
-            else printf 'ERROR: Services started, but one or more are unhealthy.\n' >&2; fi
-          else
-            printf 'ERROR: Application service start failed; check service status and logs.\n' >&2
-          fi
-        else
-          printf 'ERROR: Databases did not become healthy; application services were not started.\n' >&2
-        fi
-      else
-        printf 'ERROR: Database start failed; check service status and logs.\n' >&2
-      fi ;;
-    11) bash "$ROOT_DIR/scripts/setup-config.sh" gmail || printf 'Gmail configuration or service recreation did not complete.\n' >&2 ;;
-    12) bash "$ROOT_DIR/scripts/setup-config.sh" google || printf 'Google configuration or service recreation did not complete.\n' >&2 ;;
-    13) bash "$ROOT_DIR/scripts/setup-config.sh" vnpay || printf 'VNPay configuration or service recreation did not complete.\n' >&2 ;;
-    14) bash "$ROOT_DIR/scripts/setup-config.sh" cloudinary || printf 'Cloudinary configuration or service recreation did not complete.\n' >&2 ;;
-    15) bash "$ROOT_DIR/scripts/setup-config.sh" checkin || printf 'Demo Check-in Mode configuration or service recreation did not complete.\n' >&2 ;;
-    16) bash "$ROOT_DIR/scripts/setup-config.sh" mailpit || printf 'Mailpit configuration or service recreation did not complete.\n' >&2 ;;
-    q|Q)
+    0)
       if running="$(docker compose ps --quiet)"; then
         if [[ -n "$running" ]]; then printf 'Exiting; one or more project services remain running.\n'
         else printf 'Exiting; no project services are currently running.\n'; fi

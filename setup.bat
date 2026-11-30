@@ -122,44 +122,32 @@ exit /b 1
 
 :menu
 cls
-echo === Sport Court Booking ===
-echo 1. Open Management UI
-echo 2. Open Customer UI
-echo 3. Open API documentation
-echo 4. Open Mailpit
-echo 5. Show demo accounts
-echo 6. Check service health
-echo 7. View service logs
-echo 8. Restart application services
-echo 9. Stop services (keep volumes)
-echo 10. Start services
-echo 11. Configure real Gmail
-echo 12. Configure Google Login
-echo 13. Configure VNPay Sandbox
-echo 14. Configure Cloudinary
-echo 15. Enable/Disable Demo Check-in Mode
-echo 16. Restore local Mailpit email
-echo Q. Exit without stopping services
+echo === Sport Court Booking Setup ===
+echo 1. Open Management UI (sign-in appears when no session exists)
+echo 2. Open Customer sign-in
+echo 3. Open Mailpit inbox
+echo 4. Display demo accounts
+echo 5. Configure Gmail (Mailpit / Real SMTP)
+echo 6. Configure Google Login / Disable Google Login
+echo 7. Configure VNPay Sandbox
+echo 8. Configure Cloudinary
+echo 9. Enable / Disable Demo Check-in Mode
+echo 10. Stop Services (keep volumes)
+echo 0. Exit without stopping services
 set "OPTION="
 set /p "OPTION=Select an option: "
 if not defined OPTION (echo No selection received.& goto exit_menu)
 if /i "!OPTION!"=="1" goto open_management
 if /i "!OPTION!"=="2" goto open_customer
-if /i "!OPTION!"=="3" goto open_docs
-if /i "!OPTION!"=="4" goto open_mailpit
-if /i "!OPTION!"=="5" goto accounts
-if /i "!OPTION!"=="6" goto health
-if /i "!OPTION!"=="7" goto logs
-if /i "!OPTION!"=="8" goto restart
-if /i "!OPTION!"=="9" goto stop
-if /i "!OPTION!"=="10" goto start
-if "!OPTION!"=="11" (call :runconfig gmail& goto menu)
-if "!OPTION!"=="12" (call :runconfig google& goto menu)
-if "!OPTION!"=="13" (call :runconfig vnpay& goto menu)
-if "!OPTION!"=="14" (call :runconfig cloudinary& goto menu)
-if "!OPTION!"=="15" (call :runconfig checkin& goto menu)
-if "!OPTION!"=="16" (call :runconfig mailpit& goto menu)
-if /i "!OPTION!"=="Q" goto exit_menu
+if /i "!OPTION!"=="3" goto open_mailpit
+if /i "!OPTION!"=="4" goto accounts
+if "!OPTION!"=="5" goto configure_email
+if "!OPTION!"=="6" (call :runconfig google& goto menu)
+if "!OPTION!"=="7" (call :runconfig vnpay& goto menu)
+if "!OPTION!"=="8" (call :runconfig cloudinary& goto menu)
+if "!OPTION!"=="9" (call :runconfig checkin& goto menu)
+if "!OPTION!"=="10" goto stop
+if "!OPTION!"=="0" goto exit_menu
 echo Choose one of the listed options.
 pause
 goto menu
@@ -190,6 +178,16 @@ goto menu
 :open_mailpit
 call :gateway_port mailpit 8025 8025
 start "" "http://localhost:!PORT_VALUE!/"
+goto menu
+:configure_email
+echo Configure Booking email delivery:
+echo 1. Use local Mailpit (default)
+echo 2. Configure real Gmail SMTP
+echo 0. Cancel
+set "EMAIL_OPTION="
+set /p "EMAIL_OPTION=Select an option: "
+if "!EMAIL_OPTION!"=="1" (call :runconfig mailpit& goto menu)
+if "!EMAIL_OPTION!"=="2" (call :runconfig gmail& goto menu)
 goto menu
 :accounts
 echo Local demo accounts - development only; never use in production:
