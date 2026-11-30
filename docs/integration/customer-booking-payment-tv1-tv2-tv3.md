@@ -91,7 +91,7 @@ The checkout claim is performed by Booking's `POST /api/v1/bookings/{booking_id}
 | CONFIRMATION_PENDING | Payment succeeded; Booking is saved, but Court confirmation is not yet acknowledged |
 | CONFIRMED | Court confirmation succeeded; eligible for QR issuance |
 | CHECKED_IN | Owner successfully consumed the QR within the check-in window |
-| COMPLETED | A checked-in booking observed after its end time is marked completed during a Booking read |
+| COMPLETED | An Owner explicitly marks a CHECKED_IN booking complete; elapsed schedule time alone does not change status |
 | CANCELLED | Active pre-checkout selection released, or eligible confirmed Booking cancellation completed. For multi-slot sessions Court releases confirmed slots atomically and preserves previously released memberships; legacy single-slot bookings retain the legacy slot-release path. |
 | EXPIRED | Pending payment hold expired; release is attempted when the Booking service observes expiry |
 
@@ -101,12 +101,14 @@ Payment’s PaymentNotification status is distinct from Booking EmailLog deliver
 
 | Method and path | Request/response | Rules |
 |---|---|---|
-| GET /api/v1/bookings/me | Query offset (default 0), limit (default 50, max 100) → BookingRead array | CUSTOMER JWT; only own bookings; reads may apply expiry/completion transitions |
+| GET /api/v1/bookings/me | Query offset (default 0), limit (default 50, max 100) → BookingRead array | CUSTOMER JWT; only own bookings; reads may apply HOLD expiry transitions, but do not auto-complete bookings |
 | GET /api/v1/bookings/{booking_id} | BookingRead | Customer sees own booking; Admin may view any; Owner access requires backend venue ownership verification. Missing is 404; unauthorized owner/resource is 403; ownership upstream failure fails closed |
 | POST /api/v1/bookings/{booking_id}/cancel | No body → booking and refund_issued=false | Own CUSTOMER booking only; requires CONFIRMED, paid, not checked in, within 30 minutes after payment and before start. Multi-slot: Court `cancel-confirmed` must confirm the complete session release before Booking becomes CANCELLED. Legacy single-slot: Booking calls Court's legacy slot release. No automatic refund. |
 | POST /api/v1/bookings/{booking_id}/qr | No body → booking_id, one-time qr_payload, issued_at | Own CUSTOMER booking only; status must be CONFIRMED. Stores SHA-256 hash, returns raw token once; unused token can be rotated; used token cannot be reissued |
 
 Booking check-in requires a valid issued QR, a paid and confirmed booking, OWNER JWT, and Court-verified ownership for the submitted venue. The QR is single use. In normal mode, check-in is permitted from 30 minutes before the first reserved slot until strictly before that first slot ends, including for multi-slot bookings. The opt-in `BOOKING_DEMO_CHECKIN_MODE` environment flag bypasses only that time window and defaults to disabled; payment, booking state, QR validity, venue ownership, and one-time use remain enforced. There is no QR-specific expiry timestamp in the inspected model.
+
+Booking Service scans every 60 seconds for paid `CONFIRMED`/`CHECKED_IN` bookings whose final reserved slot ended at least 15 minutes ago. It creates one durable `AWAITING_COMPLETION` in-app notification for the current Court-verified venue Owner; a unique booking/type key prevents duplicates. Owners can view payment and check-in status through `GET /api/v1/owner/overdue-bookings`, explicitly complete eligible checked-in bookings, or record an issue through `POST /api/v1/owner/bookings/{booking_id}/issues`. `NO_SHOW` is currently an issue type, not a Booking status. Notification delivery outside the Management UI (email/push) is not implemented.
 
 ### Confirmed Booking cancellation
 

@@ -525,7 +525,7 @@ def test_legacy_single_slot_cancellation_behavior_is_preserved(client):
     assert court.confirmed_cancellations == []
 
 
-def test_checked_in_booking_completes_when_read_after_end(client, monkeypatch):
+def test_checked_in_booking_is_not_auto_completed_when_read_after_end(client, monkeypatch):
     import app.api
 
     api, _, factory = client
@@ -541,13 +541,13 @@ def test_checked_in_booking_completes_when_read_after_end(client, monkeypatch):
 
     response = api.get(f"/api/v1/bookings/{booking_id}")
     assert response.status_code == 200
-    assert response.json()["status"] == "COMPLETED"
-    assert response.json()["completed_at"] == observed_at.isoformat()
+    assert response.json()["status"] == "CHECKED_IN"
+    assert response.json()["completed_at"] is None
     assert response.json()["created_at"]
     with factory() as db:
         saved = db.get(Booking, booking_id)
-        assert saved.status == "COMPLETED"
-        assert saved.completed_at == observed_at
+        assert saved.status == "CHECKED_IN"
+        assert saved.completed_at is None
 
 
 def test_checked_in_booking_is_not_completed_before_end(client, monkeypatch):
@@ -643,6 +643,36 @@ def test_owner_completion_requires_checkin_and_is_idempotent(client):
     second = api.post(f"/api/v1/owner/bookings/{booking_id}/complete")
     assert first.status_code == second.status_code == 200
     assert first.json()["completed_at"] == second.json()["completed_at"]
+
+
+def test_owner_reports_issue_without_completing_booking(client, context):
+    from app.security import Principal
+
+    api, _, factory = client
+    context["principal"] = Principal(8, "OWNER")
+    booking = Booking(
+        booking_code="BK-REPORTED-ISSUE", customer_id=7, venue_id=3, court_id=4, slot_id=557,
+        hold_id="h-reported-issue", start_time=datetime.utcnow() - timedelta(hours=2),
+        end_time=datetime.utcnow() - timedelta(hours=1), total_amount=25, status="CHECKED_IN",
+        hold_expires_at=datetime.utcnow() - timedelta(hours=2), paid_at=datetime.utcnow() - timedelta(hours=3),
+        checked_in_at=datetime.utcnow() - timedelta(hours=2),
+    )
+    with factory() as db:
+        db.add(booking)
+        db.commit()
+        db.refresh(booking)
+        booking_id = booking.id
+
+    response = api.post(f"/api/v1/owner/bookings/{booking_id}/issues", json={
+        "issue_type": "EQUIPMENT", "description": "Net needs replacement"
+    })
+
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == "RECORDED"
+    with factory() as db:
+        saved = db.get(Booking, booking_id)
+        assert saved.status == "CHECKED_IN"
+        assert saved.completed_at is None
 
 
 def test_cancellation_rejected_after_window(client):

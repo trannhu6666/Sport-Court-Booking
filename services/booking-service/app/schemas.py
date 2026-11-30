@@ -139,6 +139,35 @@ class CheckinResult(BaseModel):
     checked_in_at: datetime
 
 
+class OwnerOverdueBookingRead(BaseModel):
+    notification_id: int
+    overdue_since: datetime
+    overdue_minutes: int
+    payment_status: str
+    check_in_status: str
+    booking: BookingRead
+
+
+class OwnerBookingIssueCreate(BaseModel):
+    issue_type: str = Field(pattern="^(NO_SHOW|LEFT_EARLY|EQUIPMENT|DISPUTE|OTHER)$")
+    description: str = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def trim_description(self):
+        self.description = self.description.strip()
+        if not self.description:
+            raise ValueError("Issue description is required")
+        return self
+
+
+class OwnerBookingIssueRead(BaseModel):
+    id: int
+    booking_id: int
+    issue_type: str
+    status: str = "RECORDED"
+    created_at: datetime
+
+
 class CheckinAuditRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

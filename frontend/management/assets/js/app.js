@@ -32,6 +32,7 @@
   var bookingStatus = "";
   var bookingVenueId = "";
   var ownerBookingsState = { status: "idle", data: [], error: "", hasMore: false };
+  var ownerOverdueState = { status: "idle", data: [], error: "" };
   var ownerBookingPayments = {};
   var ownerBookingsRequestId = 0;
   var ownerBookingSearchTimer = null;
@@ -1208,7 +1209,7 @@
       }
       var walkInAction = '<button class="btn btn-success" type="button" data-walkin-open ' + (walkInSubmitting ? "disabled" : "") + '><i class="bi bi-plus-lg me-1"></i>Add Walk-in Booking</button>';
       var walkInModal = walkInModalOpen ? '<div class="modal fade show d-block" role="dialog" aria-modal="true" aria-labelledby="walkin-modal-title" tabindex="-1" data-walkin-modal><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg"><div class="modal-content"><div class="modal-header"><div><p class="eyebrow mb-1">Owner booking</p><h2 class="modal-title fs-6" id="walkin-modal-title">Add Walk-in Booking</h2></div><button type="button" class="btn-close" data-walkin-close aria-label="Close"></button></div><div class="modal-body">' + walkInFormMarkup() + '</div></div></div></div><div class="modal-backdrop fade show" data-walkin-backdrop></div>' : "";
-      return heading(active, '<div class="page-heading-actions">' + walkInAction + bookingRefreshAction + '</div>') + bookingModeNotice() + panel("Owner bookings", apiToolbar + apiContent, "Search, filter, review payments and manage reservations for your venues.", "", "calendar-panel-card") + walkInModal;
+      return heading(active, '<div class="page-heading-actions">' + walkInAction + bookingRefreshAction + '</div>') + bookingModeNotice() + overdueOwnerBookingsPanel() + panel("Owner bookings", apiToolbar + apiContent, "Search, filter, review payments and manage reservations for your venues.", "", "calendar-panel-card") + walkInModal;
     }
     var filtered = filteredDemoBookings();
     var body = '<div class="toolbar booking-filter-toolbar"><input class="form-control" type="search" data-booking-search value="' + esc(bookingSearch) + '" placeholder="Search booking ID or customer" aria-label="Search booking ID or customer">' +
@@ -1227,6 +1228,7 @@
   }
   function loadOwnerBookings(loadMore) {
     if (dataMode === "demo" || !authUser || authUser.role !== "OWNER") return Promise.resolve([]);
+    loadOwnerOverdueBookings();
     var append = loadMore === true;
     var requestId = ++ownerBookingsRequestId;
     var offset = append ? ownerBookingsState.data.length : 0;
@@ -1247,6 +1249,48 @@
       }
       return [];
     });
+  }
+
+  function loadOwnerOverdueBookings() {
+    if (dataMode === "demo" || !authUser || authUser.role !== "OWNER") return Promise.resolve([]);
+    ownerOverdueState = { status: "loading", data: ownerOverdueState.data, error: "" };
+    return window.OwnerBookingsApi.overdue().then(function (items) {
+      if (!Array.isArray(items)) throw new Error("The overdue booking list could not be read.");
+      ownerOverdueState = { status: "loaded", data: items, error: "" };
+      if (currentRoute() === "owner-bookings") render();
+      return items;
+    }).catch(function (error) {
+      ownerOverdueState = { status: "error", data: [], error: error };
+      if (currentRoute() === "owner-bookings") render();
+      return [];
+    });
+  }
+
+  function overdueOwnerBookingsPanel() {
+    var body;
+    if (ownerOverdueState.status === "idle" || ownerOverdueState.status === "loading") {
+      body = '<div class="panel-body text-secondary" role="status">Checking for bookings awaiting completion…</div>';
+    } else if (ownerOverdueState.status === "error") {
+      body = '<div class="panel-body"><div class="alert alert-danger mb-0" role="alert">Could not load overdue bookings. <button class="btn btn-sm btn-outline-danger ms-2" type="button" data-overdue-retry>Retry</button></div></div>';
+    } else if (!ownerOverdueState.data.length) {
+      body = '<div class="panel-body text-secondary" role="status">No bookings are awaiting completion.</div>';
+    } else {
+      var rows = ownerOverdueState.data.map(function (item) {
+        var booking = item.booking || {};
+        var customer = booking.guest_name || booking.customer_name || "Customer";
+        var slots = Array.isArray(booking.slots) ? booking.slots.filter(function (slot) { return slot.status === "CONFIRMED"; }) : [];
+        var timing = slots.length
+          ? slots.map(function (slot) { return '<div class="text-nowrap">' + apiDate(slot.slot_date) + ' · ' + apiTime(slot.start_time) + '–' + apiTime(slot.end_time) + '</div>'; }).join("")
+          : '<div>' + apiDate(booking.start_time) + ' · ' + apiTime(booking.start_time) + '–' + apiTime(booking.end_time) + '</div>';
+        var elapsed = Math.max(0, Number(item.overdue_minutes) || 0);
+        var duration = elapsed >= 60 ? Math.floor(elapsed / 60) + 'h ' + (elapsed % 60) + 'm' : elapsed + 'm';
+        var complete = booking.status === "CHECKED_IN"
+          ? '<button class="btn btn-sm btn-outline-success" type="button" data-overdue-complete="' + esc(booking.id) + '">Mark completed</button>' : '';
+        return '<tr><td>' + esc(booking.booking_code || booking.id) + '</td><td>' + esc(customer) + '<div class="small text-secondary">' + esc(booking.guest_phone || booking.customer_phone || "") + '</div></td><td>' + esc(ownerVenueName(booking.venue_id)) + '</td><td>' + esc(booking.court_name || (courtResources.courts.data.find(function (court) { return String(court.id) === String(booking.court_id); }) || {}).name || "Court") + '</td><td>' + timing + '</td><td>' + statusBadge(item.payment_status) + '</td><td>' + statusBadge(item.check_in_status) + '</td><td>' + statusBadge(booking.status) + '</td><td class="text-nowrap">' + esc(duration) + '</td><td class="text-nowrap"><button class="btn btn-sm btn-outline-secondary" type="button" data-overdue-detail="' + esc(booking.id) + '">Details</button> <button class="btn btn-sm btn-outline-warning" type="button" data-overdue-issue="' + esc(booking.id) + '">Report issue</button> ' + complete + '</td></tr>';
+      }).join("");
+      body = '<div class="table-wrap"><table class="table"><thead><tr><th>Booking</th><th>Customer</th><th>Venue</th><th>Court</th><th>Reserved time</th><th>Payment</th><th>Check-in</th><th>Status</th><th>Overdue</th><th>Actions</th></tr></thead><tbody id="owner-overdue-rows">' + rows + '</tbody></table></div>';
+    }
+    return panel("Awaiting completion", body, "A reminder appears 15 minutes after the final reserved slot ends.", "", "calendar-panel-card");
   }
   function loadOwnerBookingPaymentStatuses(bookings, requestId) {
     var next = 0;
@@ -3254,6 +3298,9 @@
     document.querySelectorAll("[data-booking-retry]").forEach(function (button) {
       button.addEventListener("click", loadOwnerBookings);
     });
+    document.querySelectorAll("[data-overdue-retry]").forEach(function (button) {
+      button.addEventListener("click", loadOwnerOverdueBookings);
+    });
     document.querySelectorAll("[data-booking-load-more]").forEach(function (button) {
       button.addEventListener("click", function () { loadOwnerBookings(true); });
     });
@@ -3292,6 +3339,28 @@
             toast(ownerBookingErrorMessage(error));
           }).finally(function () { paymentButton.disabled = false; });
         });
+      }
+    });
+    var overdueRowsHost = document.getElementById("owner-overdue-rows");
+    if (overdueRowsHost) overdueRowsHost.addEventListener("click", function (event) {
+      var detailButton = event.target.closest("[data-overdue-detail]");
+      var completeButton = event.target.closest("[data-overdue-complete]");
+      var issueButton = event.target.closest("[data-overdue-issue]");
+      if (detailButton) loadOwnerBookingDetail(detailButton.dataset.overdueDetail);
+      else if (completeButton) completeOwnerBooking(completeButton.dataset.overdueComplete);
+      else if (issueButton) {
+        var issueType = String(window.prompt("Issue type: NO_SHOW, LEFT_EARLY, EQUIPMENT, DISPUTE, or OTHER", "OTHER") || "").trim().toUpperCase();
+        if (["NO_SHOW", "LEFT_EARLY", "EQUIPMENT", "DISPUTE", "OTHER"].indexOf(issueType) < 0) { if (issueType) toast("Choose a supported issue type."); return; }
+        var description = String(window.prompt("Describe the issue. This will be recorded without changing the booking status.", "") || "").trim();
+        if (!description) return;
+        issueButton.disabled = true;
+        window.OwnerBookingsApi.reportIssue(issueButton.dataset.overdueIssue, { issue_type: issueType, description: description }).then(function (result) {
+          if (!result || result.status !== "RECORDED") throw new Error("Booking Service did not confirm the issue report.");
+          toast("Issue report recorded. Booking status was not changed.");
+          return loadOwnerOverdueBookings();
+        }).catch(function (error) {
+          toast(ownerBookingErrorMessage(error));
+        }).finally(function () { issueButton.disabled = false; });
       }
     });
     var scannerStart = document.querySelector("[data-scanner-start]");

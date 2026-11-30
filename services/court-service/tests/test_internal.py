@@ -76,6 +76,18 @@ def test_hold_endpoint_rejects_non_ten_minute_requests(hold_minutes):
     assert response.status_code == 422
 
 
+def test_internal_owner_lookup_returns_owner_id_only_to_internal_caller(court_db):
+    app = FastAPI()
+    app.include_router(internal.router)
+    app.dependency_overrides[verify_internal_token] = lambda: None
+    app.dependency_overrides[get_db] = lambda: court_db
+
+    response = TestClient(app).get("/internal/api/v1/venues/2/owner")
+
+    assert response.status_code == 200
+    assert response.json() == {"venue_id": 2, "owner_id": 8}
+
+
 def test_hold_returns_explicit_vietnam_timezone_and_prevents_second_hold(court_db, monkeypatch):
     now = datetime(2026, 11, 28, 10, 0)
     slot = add_slot(court_db, 5, now + timedelta(hours=1), now + timedelta(hours=2))

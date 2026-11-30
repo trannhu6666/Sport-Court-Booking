@@ -271,6 +271,39 @@ class CourtGateway:
 class VenueOwnershipGateway:
     """Verify venue ownership through Court Service's internal API."""
 
+    def owner_for_venue(self, venue_id: int) -> int:
+        settings = get_settings()
+        base_url = settings.court_service_url.rstrip("/")
+        if not base_url or not settings.internal_service_token:
+            raise HTTPException(503, "Court ownership verification is not configured")
+        try:
+            response = httpx.get(
+                f"{base_url}/internal/api/v1/venues/{venue_id}/owner",
+                headers={"X-Internal-Token": settings.internal_service_token},
+                timeout=5,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Court Service is unavailable") from exc
+        if response.status_code == 404:
+            raise HTTPException(404, "Venue not found")
+        if response.status_code in {401, 403} or response.status_code >= 500:
+            raise HTTPException(503, "Court ownership verification is unavailable")
+        if response.status_code >= 400:
+            raise HTTPException(502, "Court ownership verification returned an unexpected error")
+        try:
+            result = response.json()
+            if (
+                not isinstance(result, dict)
+                or type(result.get("venue_id")) is not int
+                or type(result.get("owner_id")) is not int
+                or result["venue_id"] != venue_id
+                or result["owner_id"] <= 0
+            ):
+                raise ValueError("ownership response does not match request")
+            return result["owner_id"]
+        except (ValueError, TypeError):
+            raise HTTPException(502, "Court ownership response is invalid") from None
+
     def owns(self, owner_id: int, venue_id: int) -> bool:
         settings = get_settings()
         base_url = settings.court_service_url.rstrip("/")

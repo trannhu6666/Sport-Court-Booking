@@ -196,6 +196,9 @@ class FakeOwnership:
     def owns(self, owner_id, venue_id):
         return owner_id == 8 and venue_id == 3
 
+    def owner_for_venue(self, venue_id):
+        return 8 if venue_id == 3 else 9
+
 
 @pytest.fixture
 def context():
@@ -223,6 +226,7 @@ def client(db_engine, context, monkeypatch):
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[current_principal] = lambda: context["principal"]
     app.dependency_overrides[require_internal] = lambda: None
+    monkeypatch.setattr("main.SessionLocal", factory)
     fake_court = FakeCourt()
     monkeypatch.setattr("app.api.court_gateway", fake_court)
     monkeypatch.setattr("app.api.ownership_gateway", FakeOwnership())

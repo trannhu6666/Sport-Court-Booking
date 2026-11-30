@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.config import get_settings
 from app.integrations import AuthGateway, CourtGateway, PaymentGateway, VenueOwnershipGateway
-from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog
+from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
 from app.notifications import send_confirmation_email
-from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
+from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerBookingIssueCreate, OwnerBookingIssueRead, OwnerOverdueBookingRead, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
 from app.security import Principal, current_principal, require_internal
 
 router = APIRouter()
@@ -143,13 +143,85 @@ def _require_current_session(session_id: str, customer_id: int) -> dict:
     return court_gateway.get_session(session_id, customer_id)
 
 
-def _complete_if_needed(booking: Booking, db: Session) -> None:
-    """Complete a checked-in booking when a request observes it past its end time."""
-    now = utcnow()
-    if booking.status == "CHECKED_IN" and booking.end_time <= now:
-        booking.status = "COMPLETED"
-        booking.completed_at = now
-        db.commit()
+def _final_reserved_slot_end(booking: Booking) -> datetime:
+    reserved = [slot.end_time for slot in booking.slots if slot.status == "CONFIRMED"]
+    return max(reserved) if reserved else booking.end_time
+
+
+def process_overdue_notifications(db: Session, now: datetime | None = None) -> int:
+    """Create one durable Owner notification per ended, paid booking."""
+    observed_at = now or utcnow()
+    cutoff = observed_at - timedelta(minutes=15)
+    candidates = list(db.scalars(
+        select(Booking)
+        .where(
+            Booking.status.in_(("CONFIRMED", "CHECKED_IN")),
+            Booking.paid_at.is_not(None),
+            Booking.end_time <= cutoff,
+        )
+        .order_by(Booking.id.asc())
+    ))
+    created = 0
+    for booking in candidates:
+        active_slots = [slot for slot in booking.slots if slot.status == "CONFIRMED"]
+        if booking.slots and not active_slots:
+            continue
+        overdue_since = _final_reserved_slot_end(booking) + timedelta(minutes=15)
+        if overdue_since > observed_at:
+            continue
+        try:
+            owner_id = ownership_gateway.owner_for_venue(booking.venue_id)
+        except HTTPException as exc:
+            logger.warning(
+                "Could not resolve Owner for overdue Booking (booking_id=%s, status=%s)",
+                booking.id, exc.status_code,
+            )
+            continue
+        notification = db.scalar(
+            select(OwnerBookingNotification).where(
+                OwnerBookingNotification.booking_id == booking.id,
+                OwnerBookingNotification.notification_type == "AWAITING_COMPLETION",
+            )
+        )
+        if notification is not None:
+            if notification.owner_id != owner_id:
+                notification.owner_id = owner_id
+                db.commit()
+            continue
+        db.add(OwnerBookingNotification(
+            booking_id=booking.id,
+            owner_id=owner_id,
+            notification_type="AWAITING_COMPLETION",
+            created_at=observed_at,
+        ))
+        try:
+            db.commit()
+            created += 1
+        except IntegrityError:
+            # A second worker may have inserted the unique booking/type key.
+            db.rollback()
+    return created
+
+
+def _owner_overdue_payloads(rows: list[tuple[OwnerBookingNotification, Booking]], now: datetime) -> list[dict]:
+    bookings = [booking for _notification, booking in rows]
+    owner_payloads = {item["id"]: item for item in _owner_booking_payloads(bookings)}
+    result = []
+    for notification, booking in rows:
+        if booking.status not in {"CONFIRMED", "CHECKED_IN"}:
+            continue
+        overdue_since = _final_reserved_slot_end(booking) + timedelta(minutes=15)
+        if overdue_since > now:
+            continue
+        result.append({
+            "notification_id": notification.id,
+            "overdue_since": overdue_since,
+            "overdue_minutes": max(0, int((now - overdue_since).total_seconds() // 60)),
+            "payment_status": "SUCCESS" if booking.paid_at is not None else "NOT_PAID",
+            "check_in_status": "CHECKED_IN" if booking.checked_in_at is not None else "NOT_CHECKED_IN",
+            "booking": owner_payloads[booking.id],
+        })
+    return result
 
 
 def _visible_to(principal: Principal, booking: Booking) -> bool:
@@ -255,7 +327,6 @@ def create_booking(
     ))
     for existing in existing_bookings:
         _expire_if_needed(existing, db)
-        _complete_if_needed(existing, db)
         if existing.status in ACTIVE_STATUSES:
             if any(slot_id in _booking_slot_ids(existing, include_confirmed=True) for slot_id in selected_ids):
                 raise HTTPException(409, "An active booking already exists for one or more selected slots")
@@ -362,7 +433,6 @@ def create_walk_in_booking(
     ))
     for existing in existing_bookings:
         _expire_if_needed(existing, db)
-        _complete_if_needed(existing, db)
         if existing.status in ACTIVE_STATUSES and any(
             slot_id in _booking_slot_ids(existing, include_confirmed=True) for slot_id in selected_ids
         ):
@@ -651,7 +721,6 @@ def my_bookings(principal: Principal = Depends(current_principal), db: Session =
     ))
     for booking in bookings:
         _expire_if_needed(booking, db)
-        _complete_if_needed(booking, db)
     return bookings
 
 
@@ -663,7 +732,6 @@ def get_booking(booking_id: int, principal: Principal = Depends(current_principa
     _expire_if_needed(booking, db)
     if not _visible_to(principal, booking):
         raise HTTPException(403, "Not allowed to view this booking")
-    _complete_if_needed(booking, db)
     if principal.role == "OWNER":
         return _owner_booking_payloads([booking])[0]
     return booking
@@ -702,6 +770,64 @@ def complete_owner_booking(booking_id: int, principal: Principal = Depends(curre
         raise HTTPException(503, "Booking completion could not be saved; refresh and retry") from exc
     db.refresh(booking)
     return booking
+
+
+@router.get("/api/v1/owner/overdue-bookings", response_model=list[OwnerOverdueBookingRead], tags=["bookings"])
+def owner_overdue_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    rows = db.execute(
+        select(OwnerBookingNotification, Booking)
+        .join(Booking, Booking.id == OwnerBookingNotification.booking_id)
+        .where(
+            OwnerBookingNotification.owner_id == principal.user_id,
+            OwnerBookingNotification.notification_type == "AWAITING_COMPLETION",
+            Booking.status.in_(("CONFIRMED", "CHECKED_IN")),
+        )
+        .order_by(OwnerBookingNotification.created_at.desc())
+    ).all()
+    visible_rows = []
+    for notification, booking in rows:
+        try:
+            if ownership_gateway.owns(principal.user_id, booking.venue_id):
+                visible_rows.append((notification, booking))
+        except HTTPException as exc:
+            raise HTTPException(503, "Court ownership verification is unavailable") from exc
+    return _owner_overdue_payloads(visible_rows, utcnow())
+
+
+@router.post("/api/v1/owner/bookings/{booking_id}/issues", response_model=OwnerBookingIssueRead, status_code=201, tags=["bookings"])
+def report_booking_issue(
+    booking_id: int,
+    payload: OwnerBookingIssueCreate,
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    if principal.role != "OWNER":
+        raise HTTPException(403, "Owners only")
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(404, "Booking not found")
+    if booking.status not in {"CONFIRMED", "CHECKED_IN"}:
+        raise HTTPException(409, "An issue can only be reported for an active confirmed booking")
+    if not ownership_gateway.owns(principal.user_id, booking.venue_id):
+        raise HTTPException(403, "Owner does not manage this booking venue")
+    issue = OwnerBookingIssue(
+        booking_id=booking.id,
+        owner_id=principal.user_id,
+        issue_type=payload.issue_type,
+        description=payload.description,
+    )
+    db.add(issue)
+    db.commit()
+    db.refresh(issue)
+    return {
+        "id": issue.id,
+        "booking_id": issue.booking_id,
+        "issue_type": issue.issue_type,
+        "status": "RECORDED",
+        "created_at": issue.created_at,
+    }
 
 
 @router.post("/api/v1/bookings/{booking_id}/cancel", response_model=BookingCancelResult, tags=["bookings"])
@@ -1090,8 +1216,6 @@ def admin_bookings(principal: Principal = Depends(current_principal), db: Sessio
         local_end_exclusive = datetime.combine(date_to + timedelta(days=1), time.min, vn_timezone).astimezone(timezone.utc).replace(tzinfo=None)
         query = query.where(Booking.start_time < local_end_exclusive)
     bookings = list(db.scalars(query.order_by(Booking.created_at.desc(), Booking.id.desc()).offset(offset).limit(limit)))
-    for booking in bookings:
-        _complete_if_needed(booking, db)
     return bookings
 
 

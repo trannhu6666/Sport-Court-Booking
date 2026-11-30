@@ -245,3 +245,8 @@ class VenueOwnershipResponse(BaseModel):
     venue_id: int
     owner_id: int
     is_owner: bool
+
+
+class VenueOwnerResponse(BaseModel):
+    venue_id: int
+    owner_id: int

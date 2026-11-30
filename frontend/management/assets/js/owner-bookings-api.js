@@ -13,12 +13,20 @@
     return window.CourtApi.get("/api/v1/owner/bookings?" + query.toString());
   }
 
+  function overdue() {
+    return window.CourtApi.get("/api/v1/owner/overdue-bookings");
+  }
+
   function detail(bookingId) {
     return window.CourtApi.get("/api/v1/bookings/" + encodeURIComponent(bookingId));
   }
 
   function complete(bookingId) {
     return window.CourtApi.post("/api/v1/owner/bookings/" + encodeURIComponent(bookingId) + "/complete");
+  }
+
+  function reportIssue(bookingId, payload) {
+    return window.CourtApi.post("/api/v1/owner/bookings/" + encodeURIComponent(bookingId) + "/issues", payload);
   }
 
   function cancel(bookingId) {
@@ -60,5 +68,5 @@
     return window.CourtApi.get("/api/v1/payments/owner/revenue?" + query.toString());
   }
 
-  window.OwnerBookingsApi = { list: list, detail: detail, complete: complete, cancel: cancel, issueQr: issueQr, payment: payment, paymentList: paymentList, revenue: revenue, createWalkIn: createWalkIn, recordWalkInPayment: recordWalkInPayment };
+  window.OwnerBookingsApi = { list: list, overdue: overdue, detail: detail, complete: complete, reportIssue: reportIssue, cancel: cancel, issueQr: issueQr, payment: payment, paymentList: paymentList, revenue: revenue, createWalkIn: createWalkIn, recordWalkInPayment: recordWalkInPayment };
 })();

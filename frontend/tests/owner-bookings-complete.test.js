@@ -23,6 +23,36 @@ test("Owner completion uses the authenticated API client and exact Booking route
   assert.equal(request.argumentsLength, 1);
 });
 
+test("Owner overdue list and issue report use the Booking API endpoints", async () => {
+  const requests = [];
+  const window = {
+    CourtApi: {
+      get(path) { requests.push({ method: "GET", path }); return Promise.resolve([]); },
+      post(path, body) { requests.push({ method: "POST", path, body }); return Promise.resolve({ status: "RECORDED" }); }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync("frontend/management/assets/js/owner-bookings-api.js", "utf8"), { window, encodeURIComponent });
+
+  await window.OwnerBookingsApi.overdue();
+  await window.OwnerBookingsApi.reportIssue(14, { issue_type: "OTHER", description: "Issue details" });
+
+  assert.deepEqual(requests, [
+    { method: "GET", path: "/api/v1/owner/overdue-bookings" },
+    { method: "POST", path: "/api/v1/owner/bookings/14/issues", body: { issue_type: "OTHER", description: "Issue details" } }
+  ]);
+});
+
+test("Owner overdue panel exposes real details, issue reporting and checked-in completion", () => {
+  const app = fs.readFileSync("frontend/management/assets/js/app.js", "utf8");
+  assert.match(app, /OwnerBookingsApi\.overdue\(\)/);
+  assert.match(app, /data-overdue-detail/);
+  assert.match(app, /data-overdue-issue/);
+  assert.match(app, /data-overdue-complete/);
+  assert.match(app, /item\.payment_status/);
+  assert.match(app, /item\.check_in_status/);
+  assert.match(app, /A reminder appears 15 minutes after the final reserved slot ends/);
+});
+
 test("Owner cancellation and QR issuance use the scoped Booking API routes", async () => {
   const requests = [];
   const window = { CourtApi: { post(path, body) { requests.push({ path, body, argumentsLength: arguments.length }); return Promise.resolve({}); } } };

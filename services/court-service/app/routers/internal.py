@@ -14,6 +14,7 @@ from app.schemas import (
     HoldSessionRead,
     SlotHoldRequest,
     SlotInternalResponse,
+    VenueOwnerResponse,
     VenueOwnershipResponse,
 )
 from app.security import verify_internal_token
@@ -360,3 +361,11 @@ def internal_verify_venue_ownership(
         owner_id=owner_id,
         is_owner=(venue.owner_id == owner_id),
     )
+
+
+@router.get("/venues/{venue_id}/owner", response_model=VenueOwnerResponse)
+def internal_get_venue_owner(venue_id: int, db: Session = Depends(get_db)):
+    venue = db.query(Venue).filter(Venue.id == venue_id).first()
+    if not venue:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Venue not found")
+    return VenueOwnerResponse(venue_id=venue.id, owner_id=venue.owner_id)

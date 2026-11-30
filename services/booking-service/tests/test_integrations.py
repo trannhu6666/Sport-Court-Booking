@@ -216,6 +216,29 @@ def test_venue_ownership_denied_returns_false(monkeypatch):
     assert integrations.VenueOwnershipGateway().owns(8, 23) is False
 
 
+def test_owner_for_venue_uses_internal_lookup_contract(monkeypatch):
+    calls = setup_ownership(
+        monkeypatch,
+        response=OwnershipResponse(body={"venue_id": 23, "owner_id": 8}),
+    )
+
+    assert integrations.VenueOwnershipGateway().owner_for_venue(23) == 8
+    url, kwargs = calls[0]
+    assert url == "http://court.test/internal/api/v1/venues/23/owner"
+    assert kwargs["headers"] == {"X-Internal-Token": "configured-token"}
+    assert kwargs["timeout"] == 5
+
+
+def test_owner_for_venue_rejects_mismatched_internal_response(monkeypatch):
+    setup_ownership(
+        monkeypatch,
+        response=OwnershipResponse(body={"venue_id": 24, "owner_id": 8}),
+    )
+    with pytest.raises(HTTPException) as exc:
+        integrations.VenueOwnershipGateway().owner_for_venue(23)
+    assert exc.value.status_code == 502
+
+
 def test_venue_not_found_is_preserved(monkeypatch):
     setup_ownership(monkeypatch, response=OwnershipResponse(status_code=404))
     with pytest.raises(HTTPException) as exc:
