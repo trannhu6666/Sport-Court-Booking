@@ -1,16 +1,16 @@
 digraph MicroserviceArchitecture {
-  graph [rankdir=LR, compound=true, label="Sport Court Booking — Microservice Architecture", labelloc=t, fontsize=18, fontname="Arial", nodesep=0.45, ranksep=0.8];
-  node [shape=box, style="rounded,filled", fillcolor="#f3f7f4", fontname="Arial", fontsize=10];
-  edge [fontname="Arial", fontsize=9];
+  graph [rankdir=LR, compound=true, bgcolor="white", pad="0.3", label="Sport Court Booking - Microservice Architecture", labelloc=t, fontsize=20, fontname="Arial Bold", nodesep=0.65, ranksep=1.0, splines=polyline];
+  node [shape=box, style="rounded,filled", fillcolor="#f3f7f4", color="#397a57", penwidth=1.2, fontname="Arial", fontsize=10, margin="0.16,0.11"];
+  edge [fontname="Arial", fontsize=9, color="#53645a", arrowsize=0.75];
   customer [label="Customer Browser"];
   management [label="Owner / Admin Browser"];
   gateway [label="Nginx Gateway\nStatic frontend + public /api/v1 routes", fillcolor="#dcefe2"];
   customer -> gateway [label="HTTP frontend/API"];
   management -> gateway [label="HTTP frontend/API"];
-  subgraph cluster_auth { label="TV1 Auth Service"; color="#397a57"; auth [label="Auth/User API\nJWT, roles, profiles"]; authdb [shape=cylinder, label="Auth MySQL"] ; auth -> authdb; }
-  subgraph cluster_court { label="TV2 Court Service"; color="#397a57"; court [label="Court API\nSports, venues, courts, slots, HOLD"]; courtdb [shape=cylinder, label="Court MySQL"] ; court -> courtdb; }
-  subgraph cluster_booking { label="TV3 Booking Service"; color="#397a57"; booking [label="Booking API\nLifecycle, QR/check-in, email logs"]; bookingdb [shape=cylinder, label="Booking MySQL"] ; booking -> bookingdb; }
-  subgraph cluster_payment { label="TV3 Payment Service"; color="#397a57"; payment [label="Payment API\nMOCK/VNPay, attempts, callbacks"]; paymentdb [shape=cylinder, label="Payment MySQL"] ; payment -> paymentdb; }
+  subgraph cluster_auth { label="TV1 - Auth Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; auth [label="Auth / User API\nJWT, roles, profiles"]; authdb [shape=cylinder, label="Auth MySQL"]; auth -> authdb; }
+  subgraph cluster_court { label="TV2 - Court Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; court [label="Court API\nSports, venues, courts, slots, HOLD"]; courtdb [shape=cylinder, label="Court MySQL"]; court -> courtdb; }
+  subgraph cluster_booking { label="TV3 - Booking Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; booking [label="Booking API\nLifecycle, QR/check-in, notifications"]; bookingdb [shape=cylinder, label="Booking MySQL"]; booking -> bookingdb; }
+  subgraph cluster_payment { label="TV3 - Payment Service"; style="rounded,filled"; fillcolor="#f7fbf8"; color="#397a57"; payment [label="Payment API\nMOCK/VNPay, attempts, callbacks"]; paymentdb [shape=cylinder, label="Payment MySQL"]; payment -> paymentdb; }
   gateway -> auth [label="public REST"];
   gateway -> court [label="public REST"];
   gateway -> booking [label="public REST"];

@@ -82,17 +82,144 @@ The system uses versioned REST APIs (`/api/v1`), backend-enforced JWT role and o
 
 Editable source: [`Overall_Use_Case.dot`](diagrams/Overall_Use_Case.dot).
 
-#### Customer booking use case
+#### Use Case Descriptions
 
-**Preconditions:** Customer is authenticated; Court, Venue, and Sport are active; the requested date is not in the past; and the requested slots are available.
+The flows below describe source-supported behavior. Provider-dependent steps remain conditional on configuration and are not claimed as live external transactions.
 
-**Main flow:** Customer selects slots for one Court/date; the browser sends slot IDs; Booking obtains the Customer ID from the JWT principal; Booking asks Court to atomically create a HOLD session; Court validates and returns priced slot snapshots; Booking persists its Booking and child slot records; the Customer claims checkout and chooses a payment method.
+##### UC-01 — Sign in and manage profile
 
-**Alternative flow:** Invalid or unavailable slots fail the request. If Booking persistence fails after a Court hold, Booking attempts compensation and must not report a successful Booking if release is unresolved. Court expiration is the fallback when the browser disappears or the release request cannot reach Court.
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-01 — Sign in and manage profile |
+| Primary Actor | Customer, Owner, or Admin |
+| Supporting Actors | Auth Service; optionally Google Identity Services |
+| Goal | Authenticate and access role-authorized pages. |
+| Preconditions | Account exists and is active; Google Login additionally requires its Client ID and a valid credential. |
+| Trigger | User submits password credentials or chooses Google Login. |
+| Main Success Flow | Auth verifies credentials/Google token, issues a JWT with identity and role claims, and the frontend restores the session and loads the matching navigation. |
+| Alternative Flows | User updates supported profile fields using the authenticated profile endpoint. |
+| Exception Flows | Invalid credentials, disabled account, missing Google configuration, invalid credential, or expired token is rejected; protected calls require sign-in again. |
+| Postconditions | A valid authenticated session exists; authorization remains enforced by service dependencies. |
 
-#### Owner check-in use case
+##### UC-02 — Discover courts and availability
 
-An Owner submits a QR token through Management Web. Booking verifies the token, booking/payment eligibility, configured time window (unless the narrowly scoped Demo Check-in Mode is enabled), Owner-to-Venue ownership, and one-time use. Completion is allowed only in the supported post-check-in state.
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-02 — Discover courts and availability |
+| Primary Actor | Customer |
+| Supporting Actors | Court Service; Nginx Gateway |
+| Goal | Find active venues/courts and inspect available time slots. |
+| Preconditions | Public catalogue and availability APIs are reachable. |
+| Trigger | Customer searches, selects a venue/court, or chooses a date. |
+| Main Success Flow | Frontend requests sports, venues, courts, and slots from Court APIs and renders returned details and availability. |
+| Alternative Flows | Empty results are shown when no matching active courts or available slots exist. |
+| Exception Flows | Network or API errors are shown as errors; inactive/unavailable slots cannot be selected. |
+| Postconditions | No booking or hold is created by browsing alone. |
+
+##### UC-03 — Create a multi-slot booking and pay
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-03 — Create a multi-slot booking and pay |
+| Primary Actor | Customer |
+| Supporting Actors | Booking Service, Court Service, Payment Service, and optionally VNPay |
+| Goal | Reserve selected slots and submit payment. |
+| Preconditions | Customer is authenticated; requested slots belong to one court and HCMC date and are available. |
+| Trigger | Customer confirms one or more selected slots. |
+| Main Success Flow | Booking takes customer identity from JWT, asks Court to create one atomic HOLD session, persists the returned slot/price snapshots, and returns Booking details. Customer claims checkout and creates a Payment. MOCK success is explicitly simulated through the authenticated Payment API; configured VNPay uses a signed redirect URL and signed Return/IPN handling. |
+| Alternative Flows | Customer may add or release selected slots while the HOLD is mutable; checkout claim freezes the selection. |
+| Exception Flows | Invalid/conflicting slots are rejected; Booking attempts compensation if persistence fails after HOLD creation. An unresolved cross-service failure is surfaced; expiry is the safety net. A provider-return page is not itself proof of payment. |
+| Postconditions | Payment state is determined by Payment Service; only successful processing leads to Booking confirmation and Court confirmation. |
+
+##### UC-04 — Review, cancel, and present booking QR
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-04 — Review, cancel, and present booking QR |
+| Primary Actor | Customer |
+| Supporting Actors | Booking Service, Court Service, Payment Service |
+| Goal | Review owned bookings, cancel an eligible booking, or present its QR. |
+| Preconditions | Customer is authenticated and the Booking belongs to that customer. |
+| Trigger | Customer opens booking history/detail, requests cancellation, or opens QR. |
+| Main Success Flow | Booking returns the customer's records and supported slot snapshots. Eligible confirmed multi-slot cancellation asks Court to atomically release confirmed memberships, then changes Booking status; QR is available only under supported booking/payment state. |
+| Alternative Flows | Legacy single-slot records use the existing legacy cancellation path. |
+| Exception Flows | Wrong owner, ineligible state, missing QR, Court failure, or already-used token is rejected safely. No automatic refund is issued for cancellation. |
+| Postconditions | Successful cancellation leaves the booking cancelled and Court slots released; payment is not automatically refunded. |
+
+##### UC-05 — Manage owned venues, courts, and schedules
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-05 — Manage owned venues, courts, and schedules |
+| Primary Actor | Owner |
+| Supporting Actors | Court Service; optionally Cloudinary |
+| Goal | Maintain the Owner's catalogue and availability. |
+| Preconditions | Owner is authenticated; backend verifies ownership for each operation. |
+| Trigger | Owner creates/edits a Venue, Court, media item, or schedule. |
+| Main Success Flow | Frontend calls the ownership-scoped Court API; Court validates fields and ownership, persists supported changes, and returns the resource. Media is stored only after successful Cloudinary upload. |
+| Alternative Flows | Owner can view historical schedules/slots; inactive resources can be reactivated where the API supports it. |
+| Exception Flows | Invalid dates, forbidden ownership, occupied slots, invalid media, missing provider configuration, or upload failure returns an error without fake success. |
+| Postconditions | Only resources managed by the authenticated Owner are changed. |
+
+##### UC-06 — Create a walk-in booking and record offline payment
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-06 — Create a walk-in booking and record offline payment |
+| Primary Actor | Owner |
+| Supporting Actors | Booking Service, Court Service, Payment Service |
+| Goal | Book available slots for a guest and record a received offline payment. |
+| Preconditions | Owner is authenticated, manages the selected venue, and guest/contact/slot details pass validation. |
+| Trigger | Owner submits the walk-in form and confirms whether offline payment was received. |
+| Main Success Flow | Backend verifies venue ownership and availability, creates Booking/slot records without a fabricated Auth Customer, and records a supported offline Payment only after receipt confirmation. |
+| Alternative Flows | Payment can remain unpaid when the Owner has not confirmed receipt. |
+| Exception Flows | Conflict, invalid ownership, invalid guest input, or persistence failure rejects the operation. |
+| Postconditions | Guest booking is visible to authorized management; revenue includes it only when Payment is actually SUCCESS. |
+
+##### UC-07 — Check in a Customer and complete a booking
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-07 — Check in a Customer and complete a booking |
+| Primary Actor | Owner |
+| Supporting Actors | Booking Service; device camera/QR decoder when scanning |
+| Goal | Validate a booking QR at the correct managed venue and record check-in/completion. |
+| Preconditions | Owner is authenticated; QR is presented and Booking meets payment/status/time eligibility. |
+| Trigger | Owner scans/submits a QR token, then completes an eligible checked-in booking. |
+| Main Success Flow | Booking validates token, payment, time policy, one-time use, and Owner-to-Venue ownership, records check-in, and permits completion only from the supported checked-in state. |
+| Alternative Flows | Manual token entry or narrowly scoped Demo Check-in Mode may be available; the latter bypasses only the time window. |
+| Exception Flows | Invalid, expired, used, unpaid, wrong-venue, or wrong-owner token is rejected and audited where supported. |
+| Postconditions | Successful check-in is recorded once; an eligible completion updates the Booking lifecycle. |
+
+##### UC-08 — Review revenue and export a report
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-08 — Review revenue and export a report |
+| Primary Actor | Owner or Admin |
+| Supporting Actors | Payment Service; Booking Service where report details are provided |
+| Goal | Review payment-backed revenue for an authorized scope and period. |
+| Preconditions | User is authenticated with the relevant role; requested date and venue filters are valid. |
+| Trigger | User selects a period/filter or exports the current report. |
+| Main Success Flow | UI requests supported report/payment pages, restricts results to successful paid transactions and authorized Owner scope, and presents totals/details; CSV export uses the selected scope. |
+| Alternative Flows | Empty ranges show no transactions and zero aggregate only when API data confirms that result. |
+| Exception Flows | API or pagination errors are surfaced; pending, failed, and refunded payments are not revenue. |
+| Postconditions | No payment or booking state is changed by reporting. |
+
+##### UC-09 — Administer users and oversee system resources
+
+| Field | Description |
+|---|---|
+| Use Case ID / Name | UC-09 — Administer users and oversee system resources |
+| Primary Actor | Admin |
+| Supporting Actors | Auth, Court, Booking, and Payment Services |
+| Goal | Manage supported user/catalogue fields and inspect system-wide operational records. |
+| Preconditions | Admin has an active authenticated account and the relevant Admin role. |
+| Trigger | Admin opens a directory/catalogue/report or submits a supported status/role change. |
+| Main Success Flow | Frontend calls role-protected Admin APIs, resolves owner/resource labels through actual API data, and displays supported paginated or filtered results. |
+| Alternative Flows | Admin may deactivate/reactivate supported catalogue resources without physically deleting historical records. |
+| Exception Flows | Unsupported actions, invalid status transitions, or authorization failures are rejected by the owning service. |
+| Postconditions | Only explicitly supported Admin operations take effect; oversight views are read-only unless a mutation API is present. |
 
 ### 2.4 Role and ownership boundaries
 
@@ -214,6 +341,10 @@ The Management UI now exposes confirmable status actions: Admin can deactivate/r
 
 `setup.bat` and `setup.sh` share a compact menu for opening Management/Customer entry points, Mailpit, demo account display, provider settings, Demo Check-in Mode, stopping while retaining volumes, and exiting without stopping services. First-run behavior copies `.env.example` only when `.env` is absent, generates local secrets, starts Compose, waits for migrations/seeding and health checks, then presents the menu. Configuration helpers update their relevant keys without replacing unrelated `.env` lines; secret prompts are hidden. Real Gmail requires an App Password. VNPay IPN registration must also be configured in the Sandbox merchant portal; setting an environment variable alone does not register it.
 
+### 4.5 Management display and interaction refinements
+
+Management timestamps that represent instants are formatted in `Asia/Ho_Chi_Minh`; for example, `2026-11-30T00:00:00Z` displays as `30/11/2026, 07:00`. Explicit offsets are converted to Vietnam time. Naive schedule date/time values are treated as HCMC wall-clock values and are not shifted a second time (for example, `08:30` remains `08:30`). Owner/Admin booking lists prefer the Booking's stored court-name snapshot and use the already-loaded Court catalogue only as a fallback; absent historical details are labeled unavailable rather than replaced with internal IDs. The Admin UI also resolves Owner names from the Auth directory, routes overdue bookings through the Booking Gateway location, provides debounced real-time booking search, improves table/action spacing, and exposes a non-submitting password visibility toggle. These changes received automated Node regression tests; this is not browser visual E2E evidence.
+
 **Local seed identities:** 1 Admin, 2 Owners, 3 Customers; all use the development-only password `password123`. Never reuse these accounts in production.
 
 ### 4.4 UI figures and limits
@@ -238,23 +369,26 @@ Automated API/unit tests use isolated SQLite fixtures and mocks where configured
 
 ### 5.2 Automated results from this task
 
+The following commands were run during this report/UI update. Python suites were invoked from their service directories so their `app` packages resolve correctly.
+
 | Test | Result | Scope and limits |
 | --- | --- | --- |
-| `node --test frontend/tests/*.test.js` | 39 passed, 0 failed | Frontend API/state/rendering and Setup menu contract tests; not browser E2E |
-| Auth: `python -m pytest tests -q -p no:cacheprovider --basetemp=<workspace-temp>` | 20 passed | Run from `services/auth-service`; temporary test-only dependencies; isolated tests, no live Auth DB |
-| Court: `python -m pytest tests -q -p no:cacheprovider --basetemp=<workspace-temp>` | 81 passed | Run from `services/court-service`; isolated fixtures/mocks; not MySQL concurrency |
-| Booking: `python -m pytest tests -q` | 154 passed | Run from `services/booking-service`; SQLite/mocks per suite |
-| Payment: `python -m pytest tests -q` | 54 passed | Run from `services/payment-service`; unit/API tests and mocked Booking integration |
-| Git Bash syntax | Passed | Git Bash 5.2.37, explicit `setup.sh` and `scripts/setup-config.sh` paths |
-| `docker compose config --quiet` | Passed | Compose parsed; Docker CLI emitted a local Docker config access warning |
-| `docker compose ps --format "{{.Service}} {{.State}} {{.Health}}"` | 10 services running and healthy | Read-only check against the existing `sport-court-booking` Compose project |
-| `git diff --check` | Passed | No whitespace errors |
+| `node --test frontend/tests/*.test.js` | 49 passed, 0 failed | Frontend API/state/rendering, Management timezone, Gateway route, lookup/search, and password-toggle regression coverage; not browser E2E |
+| Booking: `python -m pytest tests -q` (from `services/booking-service`) | 154 passed | Isolated fixtures/mocks; no live multi-service or MySQL concurrency run |
+| Payment: `python -m pytest tests -q` (from `services/payment-service`) | 54 passed | Unit/API tests with mocked Booking integration; no VNPay transaction |
+| Auth: `PYTHONPATH=<temp-deps>;<service> python -m pytest tests -q -p no:cacheprovider --basetemp=<temp>` (from `services/auth-service`) | 20 passed | PyJWT and google-auth, already declared by the service, were installed only to a temporary folder; isolated fixtures/mocks; no live Auth DB |
+| Court: `PYTHONPATH=<temp-deps>;<service> python -m pytest tests -q -p no:cacheprovider --basetemp=<temp>` (from `services/court-service`) | 81 passed | Cloudinary, already declared by the service, was installed only to a temporary folder; isolated fixtures/mocks; not MySQL concurrency |
+| JavaScript syntax checks | Passed for changed Management scripts | `node --check` results are recorded with this task's validation; syntax checking does not exercise browser layout or camera behavior |
+| Graphviz render | Passed for seven existing `.dot` sources | Existing diagram PNGs were regenerated from the corrected sources using polyline routing for the architecture graph |
+| `git diff --check` | Passed | No whitespace errors after the documentation and UI changes |
 
-The Auth and Court reruns required test-only packages in a temporary directory outside the repository; these were not added to project files or global site-packages. The service suites are not evidence of a real MySQL concurrent workload.
+These are the current rerun results, not the older historical counts above or elsewhere in project notes. The latest backend Docker health evidence described in Section 5.3 remains a separate prior runtime observation and was not rechecked by these unit-test commands.
+
+The Auth and Court reruns required declared test dependencies in a temporary directory outside the repository; these were not added to project files or global site-packages. The service suites are not evidence of a real MySQL concurrent workload.
 
 ### 5.3 Existing runtime evidence and external integrations
 
-The latest previously recorded local Compose run had 10 long-running services healthy and migration/seed one-shot jobs exit 0. Its sequential seed rerun created no duplicate accounts, venues, courts, or slots. The recorded local data counts were 6 Auth users (1 Admin, 2 Owners, 3 Customers), Court 4 venues/9 courts/2,133 slots, Booking 7 bookings/9 booking-slot rows, and Payment 4 pending/3 successful records. Six demo account login/profile checks returned expected roles. These are dated local runtime records, not re-run database counts in this report update.
+The read-only Compose status check during this task found all 10 long-running services healthy. The migration/seed results and local data counts below are prior runtime evidence, not re-run database counts in this report update. That earlier sequential seed rerun created no duplicate accounts, venues, courts, or slots; recorded counts were 6 Auth users (1 Admin, 2 Owners, 3 Customers), Court 4 venues/9 courts/2,133 slots, Booking 7 bookings/9 booking-slot rows, and Payment 4 pending/3 successful records. Six demo account login/profile checks returned expected roles.
 
 | Integration | Evidence / result | Limitation |
 | --- | --- | --- |
@@ -262,9 +396,11 @@ The latest previously recorded local Compose run had 10 long-running services he
 | MOCK Payment | Prior local flow records Payment success and Booking callback | Not VNPay or a real payment |
 | VNPay Sandbox | No completed signed Sandbox transaction recorded | Return/IPN end-to-end remains unverified |
 | Cloudinary | Prior provider request returned HTTP 502 | Upload/create permission must be corrected; no successful upload is claimed |
-| Browser visual/authenticated E2E | Not run for this task | No Playwright/Puppeteer browser runner verified here; camera behavior remains untested |
-| `docker compose exec -T nginx-gateway nginx -t` | Passed | Read-only check against the already-running Gateway container |
-| Setup interactive runtime | Not rerun after reducing menu options | Earlier startup/seed behavior passed, but new option navigation was covered only by Node/static checks |
+| Browser visual/authenticated E2E | Not run | Playwright is not installed and no browser-control tool is available in this environment; camera behavior remains untested |
+| `docker compose config --quiet` | Passed | Compose configuration parsed; Docker CLI emitted an access warning for the local Docker config file |
+| `docker compose ps --format "{{.Service}} {{.State}} {{.Health}}"` | 10 services running and healthy | Read-only runtime status at the time of this task |
+| `docker compose exec -T nginx-gateway nginx -t` | Passed | Read-only syntax check inside the existing healthy Gateway container |
+| Setup interactive runtime | Not rerun | Setup scripts were not changed in this task; earlier startup/seed evidence remains historical and menu behavior is covered by existing Node tests |
 
 ### 5.4 Warnings and interpretation
 

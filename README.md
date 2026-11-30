@@ -128,15 +128,45 @@ Host ports can be changed in `.env`; the Setup menu reads published ports from C
 
 ## External services
 
-| Integration | Default / purpose | Configuration and verification |
-| --- | --- | --- |
-| Mailpit | Local SMTP capture at `mailpit:1025`; no external email is sent. | Option 5 → Use local Mailpit. Inspect messages at `http://localhost:8025`. |
-| Real Gmail SMTP | Optional confirmation/notification email. | Create a Gmail App Password; never enter a normal account password. Select option 5 → Configure real Gmail. Booking consumes `BOOKING_SMTP_*`. |
-| Google Login | Optional browser Google Identity Services credential verified by Auth. | Create an OAuth Web Client, authorize the local JavaScript origin (normally `http://localhost:8080`), and set `GOOGLE_CLIENT_ID` in option 6. Current Auth uses a browser Client ID; no client secret or custom callback URL is read. |
-| VNPay Sandbox | Optional redirect payment provider; MOCK is available without it. | Obtain Sandbox merchant credentials and configure option 7. Return/IPN URLs must reach the public Gateway; local callbacks need a public HTTPS tunnel. Payment validates signed callbacks server-side; browser Return alone is not proof of payment. No real Sandbox transaction is claimed here. |
-| Cloudinary | Optional hosted Venue image/Court media storage. | Configure option 8 with credentials whose API key has upload/create permission. Court consumes `CLOUDINARY_*`. Earlier runtime validation found the configured account lacked create permission, so a permitted key is required for successful upload verification. |
+External integrations are optional. Keep credentials in the ignored root `.env`; never paste them into source, screenshots, issues, or reports. Setup menu options 5–8 configure the matching values without exposing secret inputs.
 
-Blank optional settings keep their features unavailable rather than fabricating success. Keep credentials out of source code and reports.
+### Google Login
+
+1. In Google Cloud Console, create an OAuth client with application type **Web application**.
+2. Add the browser origin to **Authorized JavaScript origins**. With the default Gateway use `http://localhost` and `http://localhost:8080`; add the exact origin if `GATEWAY_HOST_PORT` differs.
+3. Set `GOOGLE_CLIENT_ID` to the Web Client ID (or use Setup menu option 6). This application sends a Google Identity Services credential to Auth for server-side verification. The current code does not read a Google client secret or use a custom OAuth redirect URI, so do not add a redirect URI unless the implementation changes to a redirect-based flow.
+4. Verify that the sign-in page reports Google Login enabled and that Auth accepts a valid credential. Leave `GOOGLE_CLIENT_ID` blank (or choose Disable in option 6) to disable Google Login; password login remains available.
+
+Google's setup guide explains Web Client IDs and authorized JavaScript origins: [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid).
+
+### VNPay Sandbox
+
+Obtain a Sandbox merchant Terminal Code and Hash Secret through VNPay's merchant onboarding. Keep MOCK available for local testing without an external transaction. The Payment Service reads:
+
+| Variable | Purpose |
+| --- | --- |
+| `VNPAY_TMN_CODE` | Sandbox merchant terminal code |
+| `VNPAY_HASH_SECRET` | Server-side callback/URL signing secret |
+| `VNPAY_PAYMENT_URL` | Sandbox payment page; `.env.example` supplies the Sandbox default |
+| `VNPAY_RETURN_URL` | Browser return endpoint: `https://<NGROK_HTTPS_DOMAIN>/api/v1/payments/vnpay/return` |
+| `VNPAY_IPN_URL` | Server-to-server notification endpoint: `https://<NGROK_HTTPS_DOMAIN>/api/v1/payments/vnpay/ipn` |
+| `VNPAY_FRONTEND_RETURN_URL` | Local result page, normally `http://localhost:8080/customer/booking-payment.html` |
+
+To expose callbacks during local development, start ngrok with `ngrok http 8080`: the Gateway receives the public HTTPS traffic and proxies both Payment callback routes. Replace `<NGROK_HTTPS_DOMAIN>` with the generated host. The tunnel must remain online while callbacks are expected. Also register the IPN URL separately in the VNPay Sandbox Merchant/Terminal configuration; setting `.env` does not register it with VNPay. The Return URL is a browser redirect and displays a result; the IPN is the server-to-server notification used to update payment state. The application verifies signed data, and a browser redirect alone must not be treated as proof of payment. See [VNPay payment integration](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html) and [VNPay Return/IPN FAQ](https://sandbox.vnpayment.vn/apis/docs/faqs/).
+
+Use Setup menu option 7 to enter values. Do not claim a successful transaction until a verified Sandbox flow has actually completed.
+
+### Cloudinary
+
+Create a Cloudinary account and obtain its Cloud Name, API Key, and API Secret from the Cloudinary Console's API Keys settings. Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (Setup menu option 8). The Court Service performs authenticated server-side uploads; use a key/account with permission to create/upload image assets. Keep the API Secret server-side. Verify with one non-sensitive test image through the existing Venue/Court upload UI and confirm the API returns a secure hosted URL; an HTTP error is a failed upload, not a success. See [Cloudinary upload documentation](https://cloudinary.com/documentation/upload_images) and [finding credentials](https://cloudinary.com/documentation/developer_onboarding_faq_find_credentials).
+
+### Gmail SMTP
+
+Real email is optional. For Gmail SMTP, configure a Gmail address and an App Password for an account with 2-Step Verification enabled; do not use the normal account password. Setup menu option 5 writes `BOOKING_SMTP_HOST=smtp.gmail.com`, port `587`, username, App Password, sender, and STARTTLS setting. The Booking Service consumes `BOOKING_SMTP_HOST`, `BOOKING_SMTP_PORT`, `BOOKING_SMTP_USERNAME`, `BOOKING_SMTP_APP_PASSWORD`, `BOOKING_SMTP_FROM`, and `BOOKING_SMTP_STARTTLS`. Recreate Booking Service when prompted so it receives changed environment values. Verify delivery only with a controlled test recipient. See [Google App Password requirements](https://support.google.com/mail/answer/185833).
+
+### Mailpit
+
+Mailpit is the default local SMTP capture service: the Booking Service connects to `mailpit:1025`, and the inbox is at <http://localhost:8025> by default. Use Setup menu option 5 → local Mailpit, trigger an email-producing test flow, and inspect the captured message. Mailpit stores messages for local inspection; it does **not** deliver mail to external recipients. Default Mailpit ports are documented in its [configuration guide](https://mailpit.axllent.org/docs/configuration/).
 
 ## QR check-in and Demo Check-in Mode
 

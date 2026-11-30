@@ -1,11 +1,11 @@
 digraph OverallUseCase {
-  graph [rankdir=LR, label="Sport Court Booking — Overall Use Cases", labelloc=t, fontsize=18, fontname="Arial", nodesep=0.35, ranksep=0.8];
-  node [fontname="Arial", fontsize=10];
-  edge [fontname="Arial", fontsize=9];
+  graph [rankdir=LR, bgcolor="white", pad="0.3", label="Sport Court Booking - Use Cases by Role", labelloc=t, fontsize=20, fontname="Arial Bold", nodesep=0.45, ranksep=1.0, splines=polyline];
+  node [fontname="Arial", fontsize=10, margin="0.12,0.08", color="#397a57", penwidth=1.1];
+  edge [fontname="Arial", fontsize=9, color="#66736b", arrowsize=0.7];
   Customer [shape=plaintext, label="Customer"];
   Owner [shape=plaintext, label="Court Owner"];
   Admin [shape=plaintext, label="Administrator"];
-  subgraph cluster_system { label="Sport Court Booking System"; color="#347451"; style=rounded;
+  subgraph cluster_system { label="Sport Court Booking System"; color="#347451"; style="rounded,filled"; fillcolor="#f7fbf8"; penwidth=1.4;
     signin [shape=ellipse, label="Register / Sign in / Manage profile"];
     browse [shape=ellipse, label="Browse sports, venues, courts"];
     availability [shape=ellipse, label="View availability and select slots"];
