@@ -405,7 +405,7 @@
           const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(identity)}/release`, {
             method: "POST", headers: { "Idempotency-Key": releaseAllKey }
           });
-          if (result.status !== "CANCELLED" || result.hold_session_status !== "RELEASED") {
+          if (result.status !== "EXPIRED" || result.hold_session_status !== "RELEASED") {
             throw new Error("We couldn't confirm that your reservation was released. Please try again.");
           }
           clearOperationKey("release-all", identity);

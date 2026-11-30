@@ -210,6 +210,13 @@ test("Checkout processes MOCK payment in one customer confirmation action", () =
   assert.match(customer, /operationKey\("mock-payment", paymentId/);
 });
 
+test("Checkout accepts the Booking API status returned after releasing an active HOLD", () => {
+  const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
+  const bookingApi = fs.readFileSync(path.join(root, "services/booking-service/app/api.py"), "utf8");
+  assert.match(bookingApi, /booking\.status = "EXPIRED"[\s\S]{0,80}db\.commit\(\)/);
+  assert.match(customer, /result\.status !== "EXPIRED" \|\| result\.hold_session_status !== "RELEASED"/);
+});
+
 test("Customer booking history renders each slot on its own localized date line", () => {
   const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
   assert.match(customer, /dateParts\[2\].*dateParts\[1\].*dateParts\[0\]/);
