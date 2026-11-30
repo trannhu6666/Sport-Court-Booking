@@ -355,6 +355,130 @@ def test_owner_media_upload_rejects_invalid_signature_and_cloudinary_failures(mo
         engine.dispose()
 
 
+def test_cloudinary_upload_failures_log_sanitized_provider_diagnostics(monkeypatch, tmp_path, caplog):
+    client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+
+    class ProviderError(RuntimeError):
+        http_code = 401
+
+    def fail_upload(*_args, **_kwargs):
+        raise ProviderError(
+            "Unauthorized api_secret=test-secret api_key=test-key signature=signed-value "
+            "authorization: Bearer bearer-secret; vnp_SecureHash=hash-value"
+        )
+
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", fail_upload)
+    try:
+        with factory() as db:
+            venue = Venue(owner_id=1, name="Upload test venue", address="Address", status="ACTIVE")
+            db.add(venue)
+            db.flush()
+            court = Court(venue_id=venue.id, sport_category_id=1, name="Upload test court", price_per_hour=100000, status="ACTIVE")
+            db.add(court)
+            db.commit()
+            venue_id, court_id = venue.id, court.id
+
+        png = b"\x89PNG\r\n\x1a\nvalid-image-content"
+        venue_response = client.post(
+            f"/api/v1/owner/venues/{venue_id}/image",
+            files={"file": ("venue.png", png, "image/png")},
+        )
+        court_response = client.post(
+            f"/api/v1/owner/courts/{court_id}/media",
+            files={"file": ("court.png", png, "image/png")},
+        )
+
+        assert venue_response.status_code == 502
+        assert court_response.status_code == 502
+        assert "http_status=401" in caplog.text
+        assert "exception_type=ProviderError" in caplog.text
+        assert "Unauthorized" in caplog.text
+        assert "test-secret" not in caplog.text
+        assert "test-key" not in caplog.text
+        assert "signed-value" not in caplog.text
+        assert "bearer-secret" not in caplog.text
+        assert "hash-value" not in caplog.text
+        with factory() as db:
+            assert db.get(Venue, venue_id).image_url is None
+            assert db.query(CourtMedia).count() == 0
+    finally:
+        client.close()
+        engine.dispose()
+
+
+def test_cloudinary_assets_are_cleaned_when_database_persistence_fails(monkeypatch):
+    import asyncio
+    from io import BytesIO
+
+    import pytest
+    from fastapi import HTTPException, UploadFile
+    from starlette.datastructures import Headers
+
+    monkeypatch.setattr(owner, "settings", SimpleNamespace(
+        CLOUDINARY_CLOUD_NAME="test-cloud", CLOUDINARY_API_KEY="test-key",
+        CLOUDINARY_API_SECRET="test-secret", MAX_UPLOAD_SIZE=1024,
+    ))
+    monkeypatch.setattr(owner.cloudinary, "config", lambda **_kwargs: None)
+    cleaned = []
+
+    def upload(_stream, **kwargs):
+        return {
+            "secure_url": f"https://res.cloudinary.com/test-cloud/{kwargs['resource_type']}/upload/test.png",
+            "public_id": f"test/{kwargs['folder']}",
+        }
+
+    monkeypatch.setattr(owner.cloudinary.uploader, "upload", upload)
+    monkeypatch.setattr(
+        owner.cloudinary.uploader,
+        "destroy",
+        lambda public_id, **kwargs: cleaned.append((public_id, kwargs)),
+    )
+
+    class FailingDatabase:
+        def __init__(self):
+            self.rollback_count = 0
+
+        def add(self, _record):
+            pass
+
+        def commit(self):
+            raise RuntimeError("database unavailable")
+
+        def rollback(self):
+            self.rollback_count += 1
+
+    png = b"\x89PNG\r\n\x1a\nvalid-image-content"
+
+    async def exercise_uploads():
+        venue_db = FailingDatabase()
+        venue_file = UploadFile(
+            filename="venue.png", file=BytesIO(png), headers=Headers({"content-type": "image/png"})
+        )
+        with pytest.raises(HTTPException) as venue_error:
+            await owner.save_venue_image(SimpleNamespace(id=1, image_url=None), venue_file, venue_db)
+        assert venue_error.value.status_code == 500
+        assert venue_db.rollback_count == 1
+
+        court_db = FailingDatabase()
+        court_file = UploadFile(
+            filename="court.png", file=BytesIO(png), headers=Headers({"content-type": "image/png"})
+        )
+        with pytest.raises(HTTPException) as court_error:
+            await owner.save_court_media(SimpleNamespace(id=2), court_file, False, court_db)
+        assert court_error.value.status_code == 500
+        assert court_db.rollback_count == 1
+
+    asyncio.run(exercise_uploads())
+    assert len(cleaned) == 2
+    assert all(call[1]["invalidate"] is True for call in cleaned)
+    assert {call[1]["resource_type"] for call in cleaned} == {"image"}
+
+
 def test_owner_venue_image_upload_saves_and_returns_cloudinary_image(monkeypatch, tmp_path):
     client, factory, engine = make_client(monkeypatch, tmp_path, role="OWNER")
     monkeypatch.setattr(owner, "settings", SimpleNamespace(

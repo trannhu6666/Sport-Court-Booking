@@ -1,6 +1,7 @@
 from datetime import date, datetime
 import io
 import logging
+import re
 from typing import Any, Dict, List, Optional
 import uuid
 from urllib.parse import urlparse
@@ -8,6 +9,7 @@ from zoneinfo import ZoneInfo
 import cloudinary
 import cloudinary.uploader
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.database import get_db
@@ -107,13 +109,51 @@ def _read_cloudinary_url(upload_result: Any, expected_resource_type: str) -> str
     return secure_url
 
 
-def _cleanup_cloudinary_upload(upload_result: Any, fallback_public_id: str, resource_type: str) -> None:
+async def _cleanup_cloudinary_upload(upload_result: Any, fallback_public_id: str, resource_type: str) -> None:
     returned_public_id = upload_result.get("public_id") if isinstance(upload_result, dict) else None
     public_id = returned_public_id if isinstance(returned_public_id, str) and returned_public_id else fallback_public_id
     try:
-        cloudinary.uploader.destroy(public_id, resource_type=resource_type, invalidate=True)
+        await run_in_threadpool(
+            cloudinary.uploader.destroy,
+            public_id,
+            resource_type=resource_type,
+            invalidate=True,
+        )
     except Exception as exc:
         logger.warning("Cloudinary cleanup failed (resource_type=%s, error_type=%s)", resource_type, type(exc).__name__)
+
+
+def _log_cloudinary_upload_error(operation: str, exc: Exception) -> None:
+    """Log useful provider diagnostics without leaking credentials or signed values."""
+    error_message = getattr(exc, "message", None)
+    if not isinstance(error_message, str) or not error_message.strip():
+        error_message = str(exc)
+    for secret in (settings.CLOUDINARY_API_SECRET, settings.CLOUDINARY_API_KEY):
+        if secret:
+            error_message = error_message.replace(secret, "[REDACTED]")
+    error_message = re.sub(
+        r"(?i)(authorization\s*[:=]\s*)[^\r\n,;]+",
+        r"\1[REDACTED]",
+        error_message,
+    )
+    error_message = re.sub(
+        r"(?i)(api[_-]?(?:key|secret)|signature|secure[_-]?hash|authorization|token|vnp_[a-z0-9_]*hash)(\s*[:=]\s*)[^\s&,;]+",
+        r"\1\2[REDACTED]",
+        error_message,
+    )
+    error_message = " ".join(error_message.split())[:300]
+    provider_status = next(
+        (value for value in (getattr(exc, "http_code", None), getattr(exc, "status_code", None))
+         if isinstance(value, int) and 100 <= value <= 599),
+        None,
+    )
+    logger.warning(
+        "Cloudinary upload failed (operation=%s, exception_type=%s, http_status=%s, provider_error=%s)",
+        operation,
+        type(exc).__name__,
+        provider_status if provider_status is not None else "unknown",
+        error_message or "No provider message",
+    )
 
 
 async def save_venue_image(venue: Venue, file: UploadFile, db: Session) -> Venue:
@@ -129,16 +169,21 @@ async def save_venue_image(venue: Venue, file: UploadFile, db: Session) -> Venue
     configure_cloudinary()
     public_id = f"venue_{venue.id}_{uuid.uuid4().hex}"
     try:
-        upload_result = cloudinary.uploader.upload(
-            io.BytesIO(content), folder="soa_venues", public_id=public_id,
-            resource_type="image", overwrite=False,
+        upload_result = await run_in_threadpool(
+            cloudinary.uploader.upload,
+            io.BytesIO(content),
+            folder="soa_venues",
+            public_id=public_id,
+            resource_type="image",
+            overwrite=False,
         )
-    except Exception:
+    except Exception as exc:
+        _log_cloudinary_upload_error("venue_image", exc)
         raise HTTPException(502, "Venue image upload failed. Check Cloudinary configuration and try again.") from None
 
     secure_url = _read_cloudinary_url(upload_result, "image")
     if not secure_url:
-        _cleanup_cloudinary_upload(upload_result, public_id, "image")
+        await _cleanup_cloudinary_upload(upload_result, public_id, "image")
         raise HTTPException(502, "Cloudinary did not return a valid secure image URL")
 
     venue.image_url = secure_url
@@ -148,7 +193,7 @@ async def save_venue_image(venue: Venue, file: UploadFile, db: Session) -> Venue
         db.refresh(venue)
     except Exception:
         db.rollback()
-        _cleanup_cloudinary_upload(upload_result, public_id, "image")
+        await _cleanup_cloudinary_upload(upload_result, public_id, "image")
         raise HTTPException(500, "Venue image could not be saved. Retry the upload.") from None
     return venue
 
@@ -170,16 +215,21 @@ async def save_court_media(court: Court, file: UploadFile, is_primary: bool, db:
     resource_type = "image" if detected_type == "IMAGE" else "video"
     public_id = f"court_{court.id}_{uuid.uuid4().hex}"
     try:
-        upload_result = cloudinary.uploader.upload(
-            io.BytesIO(content), folder="soa_courts", public_id=public_id,
-            resource_type=resource_type, overwrite=False,
+        upload_result = await run_in_threadpool(
+            cloudinary.uploader.upload,
+            io.BytesIO(content),
+            folder="soa_courts",
+            public_id=public_id,
+            resource_type=resource_type,
+            overwrite=False,
         )
-    except Exception:
+    except Exception as exc:
+        _log_cloudinary_upload_error("court_media", exc)
         raise HTTPException(502, "Court media upload failed. Check Cloudinary configuration and try again.") from None
 
     secure_url = _read_cloudinary_url(upload_result, resource_type)
     if not secure_url:
-        _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
+        await _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
         raise HTTPException(502, "Cloudinary did not return a valid secure media URL")
 
     if is_primary:
@@ -193,7 +243,7 @@ async def save_court_media(court: Court, file: UploadFile, is_primary: bool, db:
         db.refresh(media)
     except Exception:
         db.rollback()
-        _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
+        await _cleanup_cloudinary_upload(upload_result, public_id, resource_type)
         raise HTTPException(500, "Court media could not be saved. Retry the upload.") from None
     return media
 
