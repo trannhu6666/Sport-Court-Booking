@@ -56,7 +56,7 @@ save_env() {
     found=-1
     for i in "${!KEYS[@]}"; do if [[ "$key" == "${KEYS[$i]}" ]]; then found="$i"; break; fi; done
     if (( found >= 0 )); then
-      if [[ " ${WRITTEN[*]} " != *" ${KEYS[$found]} "* ]]; then
+      if [[ " ${WRITTEN[*]-} " != *" ${KEYS[$found]} "* ]]; then
         formatted="$(format_env_value "${VALUES[$found]}")" || { rm -f -- "$tmp"; return 1; }
         printf '%s=%s\n' "${KEYS[$found]}" "$formatted" >> "$tmp"
         WRITTEN+=("${KEYS[$found]}")
@@ -66,7 +66,7 @@ save_env() {
     fi
   done < "$ENV_FILE"
   for i in "${!KEYS[@]}"; do
-    if [[ " ${WRITTEN[*]} " != *" ${KEYS[$i]} "* ]]; then
+    if [[ " ${WRITTEN[*]-} " != *" ${KEYS[$i]} "* ]]; then
       formatted="$(format_env_value "${VALUES[$i]}")" || { rm -f -- "$tmp"; return 1; }
       printf '%s=%s\n' "${KEYS[$i]}" "$formatted" >> "$tmp"
       WRITTEN+=("${KEYS[$i]}")

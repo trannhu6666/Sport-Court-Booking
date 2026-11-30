@@ -5,12 +5,18 @@
   var expiryKey = "access_token_expires_at";
   var roleKey = "user_role";
   var userKey = "user_info";
+  var isManagementPage = /\/management\//.test(root.location.pathname);
   var sessionExpired = false;
   var sessionDurationMs = 30 * 60 * 1000;
   function token() {
     try {
       var value = root.localStorage.getItem(tokenKey) || "";
       if (!value) return "";
+      var role = String(root.localStorage.getItem(roleKey) || "").toUpperCase();
+      var allowedRole = isManagementPage ? (role === "ADMIN" || role === "OWNER") : role === "CUSTOMER";
+      if (!allowedRole) {
+        return "";
+      }
       var expiresAt = Number(root.localStorage.getItem(expiryKey) || 0);
       if (!expiresAt || Date.now() >= expiresAt) {
         clearToken();
@@ -103,6 +109,13 @@
   function setBusy(form, busy) { form.querySelectorAll("button").forEach(function (button) { button.disabled = busy; }); }
   function renderProfile(user) {
     if (!user) return request("/api/v1/users/me").then(renderProfile);
+    if (String(user.role || "").toUpperCase() !== "CUSTOMER") {
+      profile.hidden = true;
+      forms.hidden = false;
+      showMessage("Only Customer accounts can use the Customer website. Sign in with a Customer account.", "warning");
+      setServiceState("Customer sign-in required", false);
+      return null;
+    }
     forms.hidden = true; profile.hidden = false;
     document.querySelector("#profile-email").textContent = user.email;
     document.querySelector("#profile-role").textContent = user.role === "OWNER" ? "Court owner account" : user.role === "ADMIN" ? "Administrator account" : "Customer account";
