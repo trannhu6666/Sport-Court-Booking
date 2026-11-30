@@ -199,6 +199,7 @@ def test_owner_list_response_fields_match_management_caller(client, context, mon
         "id", "booking_code", "customer_id", "venue_id", "court_id", "slot_id",
         "start_time", "end_time", "total_amount", "status", "hold_expires_at",
     }.issubset(booking)
+    assert booking["court_name"] == "Court 11"
 
 
 @pytest.mark.parametrize("query", ["Alex Nguyen", "0900000011"])

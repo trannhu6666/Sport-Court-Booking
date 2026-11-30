@@ -68,6 +68,7 @@ class BookingRead(BaseModel):
     customer_phone: str | None = None
     venue_id: int
     court_id: int
+    court_name: str | None = None
     slot_id: int
     start_time: datetime
     end_time: datetime
