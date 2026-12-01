@@ -321,7 +321,7 @@ def test_hold_session_mutations_use_actual_paths_payloads_and_idempotency(monkey
     method, url, kwargs = calls[0]
     assert method == "POST"
     assert url == "http://court-service:8002/internal/api/v1/hold-sessions"
-    assert kwargs["json"] == {"customer_id": 17, "slot_ids": [5, 6]}
+    assert kwargs["json"] == {"customer_id": 17, "slot_ids": [5, 6], "enforce_customer_limits": True}
     assert kwargs["headers"] == {
         "X-Internal-Token": "shared-test-token", "Idempotency-Key": "create-key"
     }
