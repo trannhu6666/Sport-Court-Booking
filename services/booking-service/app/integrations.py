@@ -227,6 +227,13 @@ class CourtGateway:
         )
         return self._validate_session(result, customer_id)
 
+    def replace_session_selection(self, session_id: str, customer_id: int, slot_ids: list[int], idempotency_key: str) -> dict:
+        result = self._session_request(
+            "PUT", f"/{session_id}/slots/selection", idempotency_key,
+            json={"customer_id": customer_id, "slot_ids": slot_ids},
+        )
+        return self._validate_session(result, customer_id)
+
     def get_session(self, session_id: str, customer_id: int) -> dict:
         result = self._session_request(
             "GET", f"/{session_id}",

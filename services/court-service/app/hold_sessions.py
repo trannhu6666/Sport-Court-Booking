@@ -683,6 +683,79 @@ def replace_slot(
 
 
 @_retry_transaction
+def replace_selection(
+    db: Session, session_id: str, customer_id: int, desired_slot_ids: list[int], idempotency_key: str,
+) -> dict:
+    """Atomically reconcile the selected set without renewing the HOLD."""
+    if not desired_slot_ids or len(desired_slot_ids) > 5:
+        raise HTTPException(422, "Select between one and five time slots")
+    if len(desired_slot_ids) != len(set(desired_slot_ids)):
+        raise HTTPException(422, "Duplicate slot IDs are not allowed")
+    desired_ids = sorted(desired_slot_ids)
+    op_type = "REPLACE_SELECTION"
+    payload = {"session_id": session_id, "customer_id": customer_id, "desired_slot_ids": desired_ids}
+    digest = _payload_hash(op_type, payload)
+    replay = _replay(db, idempotency_key, op_type, digest)
+    if replay is not None:
+        return replay
+    session, memberships, slot_rows = _lock_session_and_slots(db, session_id, desired_ids)
+    replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
+    if replay is not None:
+        return replay
+    _owner_matches(session, customer_id)
+    now = utc_now()
+    if _expire_if_needed(db, session, memberships, slot_rows, now):
+        raise HTTPException(409, "HOLD session has expired")
+    if session.status != "ACTIVE":
+        raise HTTPException(409, "Slots can only be changed while the HOLD session is ACTIVE")
+    if any(item.state == "CONFIRMED" for item in memberships):
+        raise HTTPException(409, "Confirmed slots cannot be changed")
+    current_ids = set(_held_ids(memberships))
+    desired_set = set(desired_ids)
+    removed_ids, added_ids = current_ids - desired_set, desired_set - current_ids
+    if any(slot_id not in slot_rows for slot_id in desired_ids):
+        raise HTTPException(404, "One or more selected time slots were not found")
+    validated = []
+    for slot_id in sorted(added_ids):
+        slot = slot_rows[slot_id]
+        court, venue, amount = _validate_new_slot(db, slot, now, int(session.court_id), session.slot_date, session.id)
+        validated.append((slot, court, venue, amount))
+    reserved_count = db.scalar(
+        select(func.count(HoldSessionSlot.slot_id))
+        .join(HoldSession, HoldSession.id == HoldSessionSlot.session_id)
+        .where(
+            HoldSession.customer_id == customer_id,
+            HoldSessionSlot.court_id == int(session.court_id),
+            HoldSessionSlot.slot_date == session.slot_date,
+            HoldSessionSlot.state.in_(("HELD", "CONFIRMED")),
+        )
+    ) or 0
+    if int(reserved_count) - len(removed_ids) + len(added_ids) > 5:
+        raise HTTPException(409, "You can reserve at most five slots for the same court on one day.")
+    by_id = {int(item.slot_id): item for item in memberships}
+    for slot_id in sorted(removed_ids):
+        membership, slot = by_id[slot_id], slot_rows[slot_id]
+        if membership.state != "HELD" or membership.active_slot_id != slot_id or slot.status != "HOLD":
+            raise HTTPException(409, "A previously selected slot is no longer held by this session")
+    for slot_id in sorted(removed_ids):
+        membership, slot = by_id[slot_id], slot_rows[slot_id]
+        slot.status = "AVAILABLE"
+        slot.hold_expires_at = None
+        slot.version += 1
+        membership.state = "RELEASED"
+        membership.active_slot_id = None
+        membership.updated_at = _db_utc(now)
+    for slot, court, venue, amount in validated:
+        _record_hold(db, session, slot, court, venue, amount, now)
+    if removed_ids or added_ids:
+        session.version += 1
+    return _complete_operation(
+        db, idempotency_key, op_type, digest, session_id,
+        lambda: _snapshot(session, _session_slots(db, session_id)),
+    )
+
+
+@_retry_transaction
 def release_slot(
     db: Session, session_id: str, slot_id: int, customer_id: int, idempotency_key: str
 ) -> dict:

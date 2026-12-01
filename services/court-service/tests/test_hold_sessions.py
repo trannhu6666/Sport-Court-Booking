@@ -23,6 +23,7 @@ from app.hold_sessions import (
     release_session,
     release_slot,
     replace_slot,
+    replace_selection,
     _retry_transaction,
 )
 from app.models import Court, HoldOperation, HoldSession, HoldSessionSlot, SportCategory, TimeSlot, Venue
@@ -486,6 +487,45 @@ def test_replace_slot_is_rejected_after_checkout_is_claimed(court_db, monkeypatc
     assert error.value.status_code == 409
     assert court_db.get(TimeSlot, 101).status == "HOLD"
     assert court_db.get(TimeSlot, 102).status == "AVAILABLE"
+
+
+
+def test_replace_selection_reconciles_entire_set_atomically_and_keeps_expiry(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 105), range(11, 15)):
+        future_slot(court_db, slot_id, hour)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    created = create_session(court_db, 8, [101, 102], "selection-create")
+    expiry = created["expires_at"]
+
+    result = replace_selection(court_db, created["hold_session_id"], 8, [102, 103], "selection-replace")
+
+    assert result["hold_session_id"] == created["hold_session_id"]
+    assert result["status"] == "ACTIVE"
+    assert result["expires_at"] == expiry
+    assert sorted((slot["slot_id"], slot["status"]) for slot in result["slots"]) == [
+        (101, "RELEASED"), (102, "HELD"), (103, "HELD")
+    ]
+    assert court_db.get(TimeSlot, 101).status == "AVAILABLE"
+    assert court_db.get(TimeSlot, 102).status == "HOLD"
+    assert court_db.get(TimeSlot, 103).status == "HOLD"
+
+
+def test_replace_selection_failure_keeps_every_previous_slot_held(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 104), range(11, 14)):
+        future_slot(court_db, slot_id, hour)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    original = create_session(court_db, 8, [101, 102], "selection-original")
+    create_session(court_db, 9, [103], "selection-other")
+
+    with pytest.raises(HTTPException) as error:
+        replace_selection(court_db, original["hold_session_id"], 8, [102, 103], "selection-conflict")
+
+    assert error.value.status_code == 409
+    current = get_session(court_db, original["hold_session_id"], 8)
+    assert sorted(current["held_slot_ids"]) == [101, 102]
+    assert court_db.get(TimeSlot, 101).status == "HOLD"
+    assert court_db.get(TimeSlot, 102).status == "HOLD"
+    assert court_db.get(TimeSlot, 103).status == "HOLD"
 
 
 def test_release_one_then_release_remaining_and_terminal_session(court_db, monkeypatch):

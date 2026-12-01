@@ -13,13 +13,14 @@ from app.schemas import (
     HoldSessionOwner,
     HoldSessionRead,
     HoldSessionReplaceSlot,
+    HoldSessionReplaceSelection,
     SlotHoldRequest,
     SlotInternalResponse,
     VenueOwnerResponse,
     VenueOwnershipResponse,
 )
 from app.security import verify_internal_token
-from app.hold_sessions import add_slots, cancel_confirmed_session, claim_session, confirm_session, create_session, get_session, release_session, release_slot, replace_slot
+from app.hold_sessions import add_slots, cancel_confirmed_session, claim_session, confirm_session, create_session, get_session, release_session, release_slot, replace_slot, replace_selection
 
 router = APIRouter(
     prefix="/internal/api/v1",
@@ -301,6 +302,16 @@ def internal_replace_hold_session_slot(
     return replace_slot(
         db, session_id, slot_id, payload.new_slot_id, payload.customer_id, idempotency_key
     )
+
+
+@router.put("/hold-sessions/{session_id}/slots/selection", response_model=HoldSessionRead)
+def internal_replace_hold_session_selection(
+    session_id: str,
+    payload: HoldSessionReplaceSelection,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    db: Session = Depends(get_db),
+):
+    return replace_selection(db, session_id, payload.customer_id, payload.slot_ids, idempotency_key)
 
 
 @router.get("/hold-sessions/{session_id}", response_model=HoldSessionRead)

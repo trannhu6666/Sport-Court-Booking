@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.integrations import AuthGateway, CourtGateway, PaymentGateway, VenueOwnershipGateway
 from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
 from app.notifications import send_confirmation_email
-from app.schemas import BookingCancelResult, BookingCreate, BookingSlotReplace, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerBookingIssueCreate, OwnerBookingIssueRead, OwnerOverdueBookingRead, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
+from app.schemas import BookingCancelResult, BookingCreate, BookingSlotReplace, BookingSlotSelection, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerBookingIssueCreate, OwnerBookingIssueRead, OwnerOverdueBookingRead, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
 from app.security import Principal, current_principal, require_internal
 
 router = APIRouter()
@@ -610,6 +610,54 @@ def add_booking_slots(
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(500, "Booking selection could not be saved") from exc
+
+
+@router.put("/api/v1/bookings/{booking_id}/slots/selection", response_model=BookingRead, tags=["bookings"])
+def replace_booking_selection(
+    booking_id: int,
+    payload: BookingSlotSelection,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    booking = _customer_booking(db, booking_id, principal)
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id or booking.hold_session_status != "ACTIVE":
+        raise HTTPException(409, "Slots can only be changed before checkout starts")
+    if booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "HOLD session has expired")
+    previous_ids = set(_booking_slot_ids(booking))
+    desired_ids = sorted(payload.slot_ids)
+    stable_key = _idempotency_key(idempotency_key, f"{booking.booking_code}:replace-selection")
+    court_gateway.replace_session_selection(booking.hold_session_id, principal.user_id, desired_ids, stable_key)
+    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
+    if snapshot["status"] != "ACTIVE" or set(snapshot["held_slot_ids"]) != set(desired_ids) or snapshot["expires_at"] != booking.hold_expires_at:
+        raise HTTPException(409, "Court selection changed or the HOLD expiry was modified")
+    try:
+        _sync_session_snapshot(db, booking, snapshot)
+        db.commit()
+        db.refresh(booking)
+        return booking
+    except Exception as exc:
+        db.rollback()
+        persisted = db.get(Booking, booking_id)
+        if persisted and set(_booking_slot_ids(persisted)) == set(desired_ids):
+            return persisted
+        try:
+            court_gateway.replace_session_selection(
+                booking.hold_session_id, principal.user_id, sorted(previous_ids),
+                _idempotency_key(idempotency_key, f"{booking.booking_code}:compensate-selection"),
+            )
+            current = _require_current_session(booking.hold_session_id, principal.user_id)
+            if current["status"] == "ACTIVE" and set(current["held_slot_ids"]) == previous_ids:
+                raise HTTPException(500, "Booking selection could not be saved; the previous slots were restored") from exc
+        except HTTPException as compensation_error:
+            if compensation_error.status_code == 500:
+                raise
+        except Exception:
+            pass
+        logger.warning("Court selection compensation needs reconciliation (booking_code=%s, session_id=%s)", booking.booking_code, booking.hold_session_id)
+        raise HTTPException(503, f"Booking update failed; Court selection requires reconciliation (session_id={booking.hold_session_id})") from exc
 
 
 @router.post("/api/v1/bookings/{booking_id}/slots/{slot_id}/replace", response_model=BookingRead, tags=["bookings"])
