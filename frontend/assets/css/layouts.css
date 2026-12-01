@@ -2,7 +2,9 @@
 .cb-app .cb-brand { display: inline-flex; align-items: center; color: var(--cb-ink); font-weight: 800; letter-spacing: -.04em; text-decoration: none; font-size: 1.16rem; white-space: nowrap; }
 .cb-app .cb-brand-mark { display: inline-grid; width: 34px; height: 34px; margin-right: .5rem; place-items: center; border-radius: 10px; color: #fff; background: var(--cb-primary); font-size: .8rem; letter-spacing: 0; }
 .cb-app .cb-brand > span:last-child small { display: block; margin-top: 2px; color: #9baa9f; font-size: .62rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
-.cb-app .cb-nav-link { color: #58665e; text-decoration: none; font-weight: 600; padding: .52rem .72rem; border-radius: 9px; transition: .16s ease; }
+.cb-app .cb-nav-link { color: #58665e; text-decoration: none; font-weight: 600; padding: .52rem .72rem; border-radius: 9px; transition: color .2s ease, background-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+.cb-app .cb-nav-link:hover { transform: translateY(-1px); }
+.cb-app .cb-nav-link:active { transform: translateY(0) scale(.98); }
 .cb-app .cb-nav-link:hover, .cb-app .cb-nav-link.active { color: var(--cb-primary-hover); background: #e9f3e9; }
 .cb-app .cb-page { width: min(100% - 2rem, 1200px); margin-inline: auto; padding: 2rem 0 4rem; }
 

@@ -1,32 +1,39 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f4f7f4">
-  <title>Home | CourtBook</title>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f8f5">
+  <title>CourtBook | Find your court</title>
   <link href="assets/vendor/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet"><link href="assets/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="assets/css/theme.css" rel="stylesheet"><link href="assets/css/components.css" rel="stylesheet"><link href="assets/css/layouts.css" rel="stylesheet"><link href="assets/tv3.css" rel="stylesheet">
+  <link href="assets/css/theme.css" rel="stylesheet"><link href="assets/css/components.css" rel="stylesheet"><link href="assets/css/layouts.css" rel="stylesheet"><link href="assets/css/tv1-welcome.css" rel="stylesheet"><link href="assets/tv3.css" rel="stylesheet">
 </head>
-<body class="cb-app" data-page="customer-home">
+<body class="cb-app cb-welcome-page" data-page="customer-home">
   <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
-  <main class="cb-page cb-customer-home">
-    <section class="cb-customer-hero" aria-labelledby="welcome-title">
-      <div class="cb-customer-hero-copy"><span class="cb-hero-kicker"><i class="bi bi-stars me-2"></i>Make time for your game</span><h1 id="welcome-title">Find your court.<br>Own your moment.</h1><p>Discover a place to play and keep every booking in one simple view.</p><a class="btn btn-light cb-hero-action" href="customer/find-courts.html">Find a court <i class="bi bi-arrow-right ms-2"></i></a></div>
-      <div class="cb-hero-art" aria-hidden="true"><span class="cb-hero-orbit"></span><span class="cb-hero-ball"><i class="bi bi-dribbble"></i></span></div>
+  <main class="cb-welcome-main">
+    <section class="cb-welcome-hero" aria-labelledby="welcome-title">
+      <div class="cb-welcome-copy">
+        <span class="cb-welcome-kicker"><i class="bi bi-stars"></i> Make time for your game</span>
+        <h1 id="welcome-title">Your next game<br>starts here.</h1>
+        <p>Find a court, pick a time, and get back to playing.</p>
+        <div class="cb-welcome-actions" data-guest-home-actions><a class="cb-welcome-primary" href="customer/sign-in.html?mode=register">Create account</a><a class="cb-welcome-secondary" href="customer/sign-in.html">Sign in</a></div>
+        <div class="cb-welcome-actions" data-auth-home-actions hidden><a class="cb-welcome-primary" href="customer/find-courts.html">Find court</a><a class="cb-welcome-secondary" href="#explore-places">Explore</a></div>
+      </div>
+      <div class="cb-welcome-hero-art"><img src="assets/img/Badminton-rafiki.png" alt="Players enjoying a badminton game"></div>
+      <span class="cb-welcome-orbit" aria-hidden="true"></span>
     </section>
-    <section class="cb-card cb-discovery-card mt-4" aria-labelledby="home-actions-title">
-      <div class="cb-section-heading"><div><div class="cb-eyebrow">Your CourtBook</div><h2 id="home-actions-title" class="h4 mb-0">Where would you like to go?</h2></div></div>
-      <div class="cb-discovery-links">
-        <a href="customer/find-courts.html"><i class="bi bi-search"></i><span><strong>Find courts</strong><small>Search venues and available times</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
-        <a href="customer/my-bookings.html"><i class="bi bi-calendar-check"></i><span><strong>My bookings</strong><small>View your reservations and QR tickets</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
-        <a href="customer/account.html"><i class="bi bi-person-circle"></i><span><strong>My account</strong><small>Sign-in and profile services</small></span><i class="bi bi-arrow-right ms-auto"></i></a>
+    <section class="cb-welcome-how" aria-labelledby="how-title">
+      <div class="cb-welcome-section-heading"><span class="cb-welcome-kicker">CourtBook, made simple</span><h2 id="how-title">More playing. Less planning.</h2></div>
+      <div class="cb-welcome-cards">
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="assets/img/Badminton-rafiki.png" alt="" loading="lazy"></div><span class="cb-welcome-number">01</span><h3>Find your court</h3><p>Browse places to play near you.</p></article>
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="assets/img/Soccer-rafiki.png" alt="" loading="lazy"></div><span class="cb-welcome-number">02</span><h3>Choose a time</h3><p>See the schedule and pick a slot.</p></article>
+        <article class="cb-welcome-card"><div class="cb-welcome-card-image"><img src="assets/img/Basketball-cuate.png" alt="" loading="lazy"></div><span class="cb-welcome-number">03</span><h3>Show up and play</h3><p>Your booking and check-in QR stay together.</p></article>
       </div>
     </section>
-    <section class="cb-card cb-discovery-card mt-4" aria-labelledby="featured-courts-title">
-      <div class="cb-section-heading"><div><div class="cb-eyebrow">Featured places</div><h2 id="featured-courts-title" class="h4 mb-0">Places to play</h2></div><a class="small fw-semibold" href="customer/find-courts.html">Browse all courts</a></div>
-      <div class="mt-3" data-court-home-results role="status">Finding places to play…</div>
+    <section class="cb-welcome-courts" id="explore-places" aria-labelledby="featured-courts-title">
+      <div class="cb-welcome-section-heading"><span class="cb-welcome-kicker">Explore places to play</span><h2 id="featured-courts-title">Places to play</h2><p>Browse venues and courts without signing in.</p><a class="cb-welcome-primary" href="customer/find-courts.html">Find all courts <i class="bi bi-arrow-right"></i></a></div>
+      <div class="mt-4" data-court-home-results role="status">Finding places to play…</div>
     </section>
-    <footer class="cb-customer-footer"><a class="cb-brand" href="customer.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a><span>Play more. Plan less.</span></footer>
   </main>
-  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv3-navigation.js"></script><script src="assets/js/tv2-court-discovery.js"></script>
+  <footer class="cb-welcome-footer"><a class="cb-brand" href="customer.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a><span>Play more. Plan less.</span></footer>
+  <script src="assets/vendor/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script><script src="assets/js/tv1-auth.js"></script><script src="assets/js/tv3-navigation.js"></script><script src="assets/js/tv2-court-discovery.js"></script>
 </body>
 </html>

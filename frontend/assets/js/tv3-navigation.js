@@ -105,23 +105,50 @@
   var active = page === "customer-home" ? "home" :
     page === "customer-courts" || page === "customer-court-detail" ? "courts" :
       bookingPages.indexOf(page) >= 0 ? "bookings" : page === "customer-account" ? "account" : "";
-  var links = [
-    ["Home", rootPrefix + "customer.html", "bi-house", active === "home"],
-    ["Find courts", rootPrefix + "customer/find-courts.html", "bi-search", active === "courts"],
-    ["My bookings", rootPrefix + "customer/my-bookings.html", "bi-journal-check", active === "bookings"],
-    ["Account", rootPrefix + "customer/account.html", "bi-person-circle", active === "account"]
-  ];
+  var keepMemberLinks = ["customer-history", "customer-account"].indexOf(page) >= 0;
   header.innerHTML = '<div class="container-fluid px-3 px-lg-5"><div class="d-flex flex-wrap align-items-center justify-content-between py-3 gap-2">' +
     '<a class="cb-brand" href="' + rootPrefix + 'customer.html"><span class="cb-brand-mark"><i class="bi bi-trophy"></i></span>CourtBook</a>' +
     '<button class="cb-customer-menu-toggle" type="button" aria-controls="cb-customer-navigation" aria-expanded="false" aria-label="Toggle navigation"><i class="bi bi-list"></i></button>' +
-    '<nav id="cb-customer-navigation" class="collapse cb-customer-links d-md-flex" aria-label="Customer navigation">' + links.map(function (item) {
+    '<nav id="cb-customer-navigation" class="collapse cb-customer-links d-md-flex" aria-label="Customer navigation"></nav></div></div>';
+  var navigation = header.querySelector("#cb-customer-navigation");
+  function renderLinks(signedIn) {
+    var guestActions = document.querySelector("[data-guest-home-actions]");
+    var authenticatedActions = document.querySelector("[data-auth-home-actions]");
+    if (guestActions) guestActions.hidden = signedIn;
+    if (authenticatedActions) authenticatedActions.hidden = !signedIn;
+    var links = [
+      ["Home", rootPrefix + "customer.html", "bi-house", active === "home"],
+      ["Find courts", rootPrefix + "customer/find-courts.html", "bi-search", active === "courts"],
+      ...(signedIn || keepMemberLinks ? [["My bookings", rootPrefix + "customer/my-bookings.html", "bi-journal-check", active === "bookings"], ["Account", rootPrefix + "customer/account.html", "bi-person-circle", active === "account"]] : [["Login", customerPrefix + "sign-in.html", "bi-box-arrow-in-right", false]])
+    ];
+    navigation.innerHTML = links.map(function (item) {
       return '<a class="cb-nav-link ' + (item[3] ? "active" : "") + '" href="' + item[1] + '"' + (item[3] ? ' aria-current="page"' : "") + '><i class="bi ' + item[2] + ' me-1"></i>' + item[0] + '</a>';
-    }).join("") + '</nav></div></div>';
-  header.querySelectorAll(".cb-customer-links a").forEach(function (link) {
-    link.addEventListener("click", function () {
-      var nav = header.querySelector("#cb-customer-navigation");
-      var toggle = header.querySelector(".cb-customer-menu-toggle");
-      if (nav && nav.classList.contains("show") && toggle && window.bootstrap && window.bootstrap.Collapse) window.bootstrap.Collapse.getOrCreateInstance(nav).hide();
+    }).join("");
+  }
+  function refreshNavigation() {
+    var signedIn = false;
+    try { signedIn = Boolean(window.AUTH && typeof window.AUTH.hasAccessToken === "function" && window.AUTH.hasAccessToken()); } catch (_) { signedIn = false; }
+    renderLinks(signedIn);
+  }
+  refreshNavigation();
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) refreshNavigation();
+  });
+  window.addEventListener("storage", function (event) {
+    if (["access_token", "access_token_expires_at", "user_role"].indexOf(event.key) >= 0) refreshNavigation();
+  });
+  navigation.addEventListener("click", function (event) {
+    if (!event.target.closest("a")) return;
+    var nav = header.querySelector("#cb-customer-navigation");
+    var toggle = header.querySelector(".cb-customer-menu-toggle");
+    if (nav && nav.classList.contains("show") && toggle && window.bootstrap && window.bootstrap.Collapse) window.bootstrap.Collapse.getOrCreateInstance(nav).hide();
+  });
+  document.querySelectorAll('a[href="#explore-places"]').forEach(function (link) {
+    link.addEventListener("click", function (event) {
+      var target = document.getElementById("explore-places");
+      if (!target) return;
+      event.preventDefault();
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   });
   syncCustomerMenu();

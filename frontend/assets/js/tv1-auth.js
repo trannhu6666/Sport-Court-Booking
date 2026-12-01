@@ -112,11 +112,13 @@
     if (String(user.role || "").toUpperCase() !== "CUSTOMER") {
       profile.hidden = true;
       forms.hidden = false;
+      document.querySelector(".cb-auth-tabs").hidden = false;
       showMessage("Only Customer accounts can use the Customer website. Sign in with a Customer account.", "warning");
       setServiceState("Customer sign-in required", false);
       return null;
     }
     forms.hidden = true; profile.hidden = false;
+    document.querySelector(".cb-auth-tabs").hidden = true;
     document.querySelector("#profile-email").textContent = user.email;
     document.querySelector("#profile-role").textContent = user.role === "OWNER" ? "Court owner account" : user.role === "ADMIN" ? "Administrator account" : "Customer account";
     document.querySelector("#profile-status").textContent = user.is_active ? "Active" : "Inactive";
@@ -173,7 +175,7 @@
     request("/api/v1/users/me", { method: "PATCH", body: { full_name: document.querySelector("#profile-name").value.trim(), phone: document.querySelector("#profile-phone").value.trim() || null } })
       .then(function (user) { renderProfile(user); showMessage("Profile saved.", "success"); }).catch(function (error) { showMessage(error.message, "danger"); });
   });
-  document.querySelector("#signout-button").addEventListener("click", function () { clearToken(); profile.hidden = true; forms.hidden = false; document.querySelector("#login-password").value = ""; state.innerHTML = '<i class="bi bi-shield-lock me-2"></i>Signed out'; showMessage("You have signed out.", "info"); });
+  document.querySelector("#signout-button").addEventListener("click", function () { clearToken(); profile.hidden = true; forms.hidden = false; document.querySelector(".cb-auth-tabs").hidden = false; document.querySelector("#login-password").value = ""; state.innerHTML = '<i class="bi bi-shield-lock me-2"></i>Signed out'; showMessage("You have signed out.", "info"); });
 
   function onGoogleCredential(response) {
     request("/api/v1/auth/google", { method: "POST", auth: false, body: { credential: response.credential } }).then(acceptSession).catch(function (error) { showMessage(error.message, "danger"); });
