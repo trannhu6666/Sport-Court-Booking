@@ -205,6 +205,11 @@
     var reviewList = document.querySelector("[data-review-list]");
     var reviewAverage = document.querySelector("[data-review-average]");
     var reviewCount = document.querySelector("[data-review-count]");
+    var reviewOffset = 0;
+    var reviewLimit = 3;
+    var reviewHasMore = false;
+    var reviewLoadingMore = false;
+    var reviewCourtId = null;
 
     function reviewDate(value) {
       if (!value) return "Date unavailable";
@@ -225,15 +230,17 @@
       }).format(date);
     }
 
-    function renderReviews(data) {
+    function renderReviews(data, append) {
       var reviews = Array.isArray(data.reviews) ? data.reviews : [];
 
       reviewAverage.textContent =
         Number(data.average_rating || 0).toFixed(1) + " / 5";
-
       reviewCount.textContent = String(data.total_reviews || 0);
+      reviewHasMore = Boolean(data.has_more);
 
-      if (!reviews.length) {
+      if (!append) reviewList.innerHTML = "";
+
+      if (!append && !reviews.length) {
         reviewList.innerHTML =
           '<p class="text-secondary mb-0">' +
           'No reviews have been published for this court yet.' +
@@ -241,10 +248,14 @@
         return;
       }
 
-      reviewList.innerHTML = reviews.map(function (review) {
+      var existingMoreButton = reviewList.querySelector("[data-review-load-more]");
+      if (existingMoreButton) existingMoreButton.remove();
+
+      var markup = reviews.map(function (review) {
         var stars = "★".repeat(Number(review.rating || 0)) +
           "☆".repeat(5 - Number(review.rating || 0));
-
+        var comment = String(review.comment || "");
+        var expandable = comment.length > 180;
         var reply = review.owner_reply
           ? '<div class="mt-2 p-2 bg-light rounded">' +
           '<strong>Owner reply</strong><p class="mb-0">' +
@@ -257,32 +268,76 @@
           '<strong>' + escape(review.customer_name) + '</strong>' +
           '<span class="text-warning">' + stars + '</span>' +
           '</div>' +
-          '<p class="mb-1 mt-2">' + escape(review.comment) + '</p>' +
-          '<small class="text-secondary">' +
+          '<p class="cb-review-comment mb-1 mt-2' + (expandable ? ' is-collapsed' : '') + '" data-review-comment>' +
+          escape(comment) + '</p>' +
+          (expandable ? '<button type="button" class="btn btn-link btn-sm p-0" data-review-expand>Read more</button>' : '') +
+          '<small class="text-secondary d-block mt-1">' +
           reviewDate(review.created_at) +
           '</small>' +
           reply +
           '</article>';
       }).join("");
+
+      reviewList.insertAdjacentHTML("beforeend", markup);
+      reviewOffset += reviews.length;
+
+      if (reviewHasMore) {
+        reviewList.insertAdjacentHTML("beforeend",
+          '<div class="text-center" data-review-load-more-wrap>' +
+          '<button type="button" class="btn btn-outline-secondary btn-sm" data-review-load-more>' +
+          'Show more reviews</button></div>');
+      }
     }
 
-    function loadCourtReviews(courtId) {
+    function loadCourtReviews(courtId, append) {
       if (!reviewPanel) return Promise.resolve();
+      if (reviewLoadingMore) return Promise.resolve();
+      if (!append) {
+        reviewCourtId = courtId;
+        reviewOffset = 0;
+        reviewHasMore = false;
+      }
 
       reviewPanel.hidden = false;
-      reviewList.textContent = "Loading reviews...";
+      if (!append) reviewList.textContent = "Loading reviews...";
       reviewMessage.textContent = "";
+      reviewLoadingMore = true;
 
       return request(
         "/api/v1/courts/" +
         encodeURIComponent(courtId) +
-        "/reviews"
+        "/reviews?limit=" + reviewLimit + "&offset=" + reviewOffset
       ).then(function (data) {
-        renderReviews(data);
+        renderReviews(data, Boolean(append));
       }).catch(function (error) {
-        reviewList.textContent = "";
+        if (!append) reviewList.textContent = "";
         reviewMessage.textContent =
           "Could not load reviews. " + error.message;
+      }).finally(function () {
+        reviewLoadingMore = false;
+        var button = reviewList.querySelector("[data-review-load-more]");
+        if (button) button.disabled = false;
+      });
+    }
+
+    if (reviewList) {
+      reviewList.addEventListener("click", function (event) {
+        var moreButton = event.target.closest("[data-review-load-more]");
+        if (moreButton) {
+          moreButton.disabled = true;
+          moreButton.textContent = "Loading…";
+          loadCourtReviews(reviewCourtId, true);
+          return;
+        }
+
+        var expandButton = event.target.closest("[data-review-expand]");
+        if (expandButton) {
+          var comment = expandButton.parentElement.querySelector("[data-review-comment]");
+          if (!comment) return;
+          var expanded = comment.classList.toggle("is-expanded");
+          comment.classList.toggle("is-collapsed", !expanded);
+          expandButton.textContent = expanded ? "Show less" : "Read more";
+        }
       });
     }
 
