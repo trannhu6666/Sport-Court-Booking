@@ -316,7 +316,10 @@
       }).finally(function () {
         reviewLoadingMore = false;
         var button = reviewList.querySelector("[data-review-load-more]");
-        if (button) button.disabled = false;
+        if (button) {
+          button.disabled = false;
+          button.textContent = "Show more reviews";
+        }
       });
     }
 
@@ -462,6 +465,10 @@
         return;
       }
       if (!selectedSlots.has(String(input.value))) {
+        if (selectedSlots.size >= 5) {
+          setMessage(slotMessage, "You can select up to five time slots for one court per day.", "warning");
+          return;
+        }
         var card = input;
         var timeText = card.querySelector("strong") ? card.querySelector("strong").textContent.split(" – ") : [];
         var currentDate = todayVn();
