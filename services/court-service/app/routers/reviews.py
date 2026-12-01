@@ -3,7 +3,7 @@ from typing import Any, Dict
 import httpx
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
