@@ -189,6 +189,46 @@ def test_create_session_rejects_duplicate_or_missing_slot_without_partial_hold(c
     assert court_db.scalar(select(HoldSession)) is None
 
 
+def test_customer_can_have_only_one_active_hold_session(court_db, monkeypatch):
+    future_slot(court_db, 101, 11)
+    future_slot(court_db, 102, 12)
+    first = create_one(court_db, monkeypatch)
+
+    with pytest.raises(HTTPException) as error:
+        create_session(court_db, 8, [102], "second-active-session")
+
+    assert error.value.status_code == 409
+    assert court_db.get(HoldSession, first["hold_session_id"]).status == "ACTIVE"
+    assert court_db.get(TimeSlot, 102).status == "AVAILABLE"
+
+
+def test_create_session_rejects_more_than_five_slots(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+
+    with pytest.raises(HTTPException) as error:
+        create_session(court_db, 8, [101, 102, 103, 104, 105, 106], "six-slots")
+
+    assert error.value.status_code == 422
+    assert all(court_db.get(TimeSlot, slot_id).status == "AVAILABLE" for slot_id in range(101, 107))
+    assert court_db.query(HoldSession).count() == 0
+
+
+def test_add_slots_cannot_exceed_five_held_slots(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+    created = create_session(court_db, 8, [101, 102, 103, 104], "four-slots")
+
+    with pytest.raises(HTTPException) as error:
+        add_slots(court_db, created["hold_session_id"], 8, [105, 106], "add-two-more")
+
+    assert error.value.status_code == 422
+    assert court_db.get(TimeSlot, 105).status == "AVAILABLE"
+    assert court_db.get(TimeSlot, 106).status == "AVAILABLE"
+    current = get_session(court_db, created["hold_session_id"], 8)
+    assert current["held_slot_ids"] == [101, 102, 103, 104]
+
+
 def test_create_session_rejects_mixed_court_or_date_atomically(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13, court_id=5)
