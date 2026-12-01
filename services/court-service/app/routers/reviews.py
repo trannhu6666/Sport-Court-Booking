@@ -105,6 +105,12 @@ def get_my_reviewed_booking_ids(
 
     return [int(row[0]) for row in reviewed]
 
+
+@router.post(
+    "/courts/{court_id}/reviews",
+    response_model=ReviewOut,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_court_review(
     court_id: int,
     data: ReviewCreate,

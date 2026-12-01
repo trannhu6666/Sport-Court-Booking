@@ -274,12 +274,28 @@
     try {
       list.innerHTML = `<div class="col-12"><div class="cb-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading bookings…</div></div>`;
       records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 50 })}`);
-      const reviewedIds = await api.request(
-        "court",
-        "/api/v1/reviews/me/booking-ids"
-      );
+      try {
+        const reviewedIds = await api.request(
+          "court",
+          "/api/v1/reviews/me/booking-ids"
+        );
 
-      reviewedBookingIds = new Set(reviewedIds.map(String));
+        reviewedBookingIds = new Set(reviewedIds.map(String));
+      } catch (error) {
+        console.error("Failed to load reviewed booking IDs:", error);
+
+        reviewedBookingIds = new Set(
+          records
+            .filter((booking) => booking.status === "COMPLETED")
+            .map((booking) => String(booking.id))
+        );
+
+        api.showMessage(
+          message,
+          "Booking history loaded, but review information is temporarily unavailable.",
+          "warning"
+        );
+      }
       if (more) more.hidden = records.length < 50;
       function hydrateCards() {
         list.querySelectorAll("[data-booking-card]").forEach((card) => {
