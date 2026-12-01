@@ -179,6 +179,7 @@ class CourtReviewsResponse(BaseModel):
     average_rating: float
     total_reviews: int
     reviews: List[ReviewOut]
+    has_more: bool = False
 
 
 class StatusPatchIn(BaseModel):
