@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict
 import httpx
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -54,7 +55,12 @@ async def verify_completed_booking(
         )
 
 @router.get("/courts/{court_id}/reviews", response_model=CourtReviewsResponse)
-def get_court_reviews(court_id: int, db: Session = Depends(get_db)):
+def get_court_reviews(
+    court_id: int,
+    limit: int = Query(default=3, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
     court = db.query(Court).filter(Court.id == court_id).first()
     if not court:
         raise HTTPException(
@@ -62,24 +68,33 @@ def get_court_reviews(court_id: int, db: Session = Depends(get_db)):
             detail="Court not found",
         )
 
+    visible_filter = (
+        CourtReview.court_id == court_id,
+        CourtReview.status == "VISIBLE",
+    )
+    total, average = (
+        db.query(func.count(CourtReview.id), func.avg(CourtReview.rating))
+        .filter(*visible_filter)
+        .one()
+    )
     reviews = (
         db.query(CourtReview)
-        .filter(
-            CourtReview.court_id == court_id,
-            CourtReview.status == "VISIBLE",
-        )
-        .order_by(CourtReview.created_at.desc())
+        .filter(*visible_filter)
+        .order_by(CourtReview.created_at.desc(), CourtReview.id.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
-    total = len(reviews)
-    avg = round(sum(r.rating for r in reviews) / total, 2) if total > 0 else 0.0
+    total = int(total or 0)
+    average_rating = round(float(average or 0), 2)
 
     return CourtReviewsResponse(
         court_id=court_id,
-        average_rating=avg,
+        average_rating=average_rating,
         total_reviews=total,
         reviews=reviews,
+        has_more=offset + len(reviews) < total,
     )
 
 
