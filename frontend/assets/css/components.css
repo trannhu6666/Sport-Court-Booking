@@ -75,3 +75,16 @@
   .cb-app .cb-form-field-full { grid-column: auto; }
   .cb-app .cb-pagination { align-items: flex-start; flex-direction: column; }
 }
+
+
+/* Public court review list: keep long comments compact until expanded. */
+.cb-review-comment.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.cb-review-comment.is-expanded {
+  display: block;
+  overflow: visible;
+}
