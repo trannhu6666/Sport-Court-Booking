@@ -158,7 +158,19 @@
     if (error && error.status === 401) return "Your session has expired. Please sign in again.";
     if (error && error.status === 403) return "You don't have permission to do that.";
     if (error && error.status === 404) return "We couldn't find the requested information.";
-    if (error && error.status === 409) return error.message;
+    if (error && error.status === 409) {
+      const detail = String(error.message || "");
+      if (/already have an active HOLD session/i.test(detail)) {
+        return "Please complete payment for your existing booking before starting a new booking. Go to My Bookings to continue payment, or wait for the 10-minute hold to expire.";
+      }
+      if (/requested slot is no longer available|time slot is (?:held by another session|no longer available)|slot.*(?:not available|unavailable)/i.test(detail)) {
+        return "This time slot is no longer available. Please refresh the schedule and choose another available time.";
+      }
+      if (/at most five slots|reserve at most five slots/i.test(detail)) {
+        return "You can select up to five time slots for the same court on one day. Please adjust your selection.";
+      }
+      return detail || "This action conflicts with the current booking status. Please refresh your bookings and try again.";
+    }
     if (error && error.status === 503) return "This feature is temporarily unavailable. Please try again later.";
     return error && error.message ? error.message : "Something went wrong. Please try again.";
   }
