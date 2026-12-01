@@ -130,6 +130,20 @@
     const holdExpiry = api.timestamp(booking.hold_expires_at);
     const canContinuePayment = booking.status === "PENDING_PAYMENT" &&
       Number.isFinite(holdExpiry) && holdExpiry > Date.now();
+    const canChangeSlots = canContinuePayment &&
+      booking.hold_session_status === "ACTIVE" &&
+      Array.isArray(booking.slots) && booking.slots.some((slot) => slot.status === "HELD");
+    const firstHeldSlot = Array.isArray(booking.slots)
+      ? booking.slots.find((slot) => slot.status === "HELD")
+      : null;
+    const changeSlotsUrl = firstHeldSlot
+      ? `court-detail.html?${new URLSearchParams({
+          venue_id: String(booking.venue_id),
+          court_id: String(booking.court_id),
+          date: String(firstHeldSlot.slot_date),
+          edit_booking_id: String(booking.id)
+        }).toString()}`
+      : "#";
 
     let reviewAction = "";
 
@@ -185,6 +199,13 @@
             <a class="btn btn-sm btn-primary"
               href="booking-payment.html?booking_id=${encodeURIComponent(booking.id)}">
               Continue payment
+            </a>
+          ` : ""}
+
+          ${canChangeSlots ? `
+            <a class="btn btn-sm btn-outline-primary"
+              href="${changeSlotsUrl}">
+              <i class="bi bi-clock-history me-1"></i>Change slots
             </a>
           ` : ""}
 
@@ -533,6 +554,25 @@
     const payLink = document.querySelector("#pay-link");
     if (payLink) payLink.href = `booking-payment.html?booking_id=${encodeURIComponent(booking.id)}`;
     if (payLink) payLink.hidden = booking.status !== "PENDING_PAYMENT";
+    const changeSlotsLink = document.querySelector("#change-slots-link");
+    const heldSlot = Array.isArray(booking.slots)
+      ? booking.slots.find((slot) => slot.status === "HELD")
+      : null;
+    const canChangeSlots = booking.status === "PENDING_PAYMENT" &&
+      booking.hold_session_status === "ACTIVE" &&
+      Number.isFinite(api.timestamp(booking.hold_expires_at)) &&
+      api.timestamp(booking.hold_expires_at) > Date.now() && heldSlot;
+    if (changeSlotsLink) {
+      changeSlotsLink.hidden = !canChangeSlots;
+      if (canChangeSlots) {
+        const target = new URL("court-detail.html", location.href);
+        target.searchParams.set("venue_id", String(booking.venue_id));
+        target.searchParams.set("court_id", String(booking.court_id));
+        target.searchParams.set("date", String(heldSlot.slot_date));
+        target.searchParams.set("edit_booking_id", String(booking.id));
+        changeSlotsLink.href = target.pathname + target.search;
+      }
+    }
     const qrLink = document.querySelector("#qr-link");
     if (qrLink) qrLink.href = `booking-qr.html?id=${encodeURIComponent(booking.id)}`;
     if (qrLink) qrLink.hidden = booking.status !== "CONFIRMED";
@@ -674,22 +714,9 @@
 
     const checkoutReturnUrl = checkoutReturnTarget();
 
-    // Return to the original court/date picker without releasing the HOLD.
-    checkoutBackButton?.addEventListener("click", () => {
-      if (!currentBooking) {
-        location.assign(checkoutReturnUrl);
-        return;
-      }
-      const rows = (currentBooking.slots || []).filter((slot) => slot.status === "HELD");
-      if (currentBooking.status !== "PENDING_PAYMENT" ||
-          currentBooking.hold_session_status !== "ACTIVE" || paymentId || !rows.length) return;
-      const target = new URL("court-detail.html", location.href);
-      target.searchParams.set("venue_id", String(currentBooking.venue_id));
-      target.searchParams.set("court_id", String(currentBooking.court_id));
-      target.searchParams.set("date", String(rows[0].slot_date));
-      target.searchParams.set("edit_booking_id", String(currentBooking.id));
-      location.assign(target.pathname + target.search);
-    });
+    // Keep the checkout Back button as ordinary navigation. Slot editing is
+    // a separate action on My Bookings / Booking Details.
+    checkoutBackButton?.addEventListener("click", () => location.assign(checkoutReturnUrl));
 
     function operationKey(action, identity, current) {
       if (current) return current;
