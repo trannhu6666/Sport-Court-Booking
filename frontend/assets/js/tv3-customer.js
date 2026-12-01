@@ -127,6 +127,9 @@
 
     const canReview = booking.status === "COMPLETED";
     const hasReviewed = reviewedBookingIds.has(String(booking.id));
+    const holdExpiry = api.timestamp(booking.hold_expires_at);
+    const canContinuePayment = booking.status === "PENDING_PAYMENT" &&
+      Number.isFinite(holdExpiry) && holdExpiry > Date.now();
 
     let reviewAction = "";
 
@@ -178,6 +181,13 @@
         </div>
 
         <div class="d-flex flex-wrap gap-2 align-items-center">
+          ${canContinuePayment ? `
+            <a class="btn btn-sm btn-primary"
+              href="booking-payment.html?booking_id=${encodeURIComponent(booking.id)}">
+              Continue payment
+            </a>
+          ` : ""}
+
           <a class="btn btn-sm btn-outline-secondary"
             href="booking-detail.html?id=${encodeURIComponent(booking.id)}">
             Details
