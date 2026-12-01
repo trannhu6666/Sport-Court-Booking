@@ -11,7 +11,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -430,7 +430,11 @@ def create_session(
         raise HTTPException(422, "A booking can hold at most five slots")
     canonical_ids = sorted(slot_ids)
     op_type = "CREATE"
-    payload = {"customer_id": customer_id, "slot_ids": canonical_ids}
+    payload = {
+        "customer_id": customer_id,
+        "slot_ids": canonical_ids,
+        "enforce_customer_limits": enforce_customer_limits,
+    }
     digest = _payload_hash(op_type, payload)
     replay = _replay(db, idempotency_key, op_type, digest)
     if replay is not None:
@@ -482,6 +486,23 @@ def create_session(
         slot = slots[slot_id]
         court, venue, amount = _validate_new_slot(db, slot, validation_time, court_id, slot_date)
         validated.append((slot, court, venue, amount))
+
+    if enforce_customer_limits:
+        existing_reserved = db.scalar(
+            select(func.count(HoldSessionSlot.slot_id))
+            .join(HoldSession, HoldSession.id == HoldSessionSlot.session_id)
+            .where(
+                HoldSession.customer_id == customer_id,
+                HoldSessionSlot.court_id == court_id,
+                HoldSessionSlot.slot_date == slot_date,
+                HoldSessionSlot.state.in_(("HELD", "CONFIRMED")),
+            )
+        ) or 0
+        if int(existing_reserved) + len(canonical_ids) > 5:
+            raise HTTPException(
+                409,
+                "You can reserve at most five slots for the same court on one day.",
+            )
 
     # Start the fixed timer immediately before the successful HOLD transaction
     # is committed, after row locks and validation have completed.
@@ -553,13 +574,22 @@ def add_slots(
         raise HTTPException(409, "HOLD session has expired")
     if session.status != "ACTIVE":
         raise HTTPException(409, "Only an ACTIVE session can add slots")
-    current_held_count = sum(1 for item in memberships if item.state == "HELD")
     new_slot_count = sum(
         1 for slot_id in canonical_ids
         if not (current_memberships.get(slot_id) and current_memberships[slot_id].state == "HELD")
     )
-    if current_held_count + new_slot_count > 5:
-        raise HTTPException(422, "A booking can hold at most five slots")
+    existing_reserved = db.scalar(
+        select(func.count(HoldSessionSlot.slot_id))
+        .join(HoldSession, HoldSession.id == HoldSessionSlot.session_id)
+        .where(
+            HoldSession.customer_id == customer_id,
+            HoldSessionSlot.court_id == int(session.court_id),
+            HoldSessionSlot.slot_date == session.slot_date,
+            HoldSessionSlot.state.in_(("HELD", "CONFIRMED")),
+        )
+    ) or 0
+    if int(existing_reserved) + new_slot_count > 5:
+        raise HTTPException(422, "You can reserve at most five slots for the same court on one day.")
 
     validated = []
     for slot_id in canonical_ids:
