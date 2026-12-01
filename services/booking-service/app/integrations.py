@@ -125,7 +125,17 @@ class CourtGateway:
         if response.status_code == 404:
             raise HTTPException(404, "Court HOLD session or slot not found")
         if response.status_code == 409:
-            raise HTTPException(409, "Court HOLD session or slot conflict")
+            # Preserve Court's domain-level reason. Collapsing every conflict into
+            # "Court HOLD session or slot conflict" hides whether the customer
+            # already has an unpaid HOLD, the requested slot is unavailable, or
+            # the existing session can no longer be edited.
+            try:
+                detail = response.json().get("detail")
+            except (ValueError, TypeError, AttributeError):
+                detail = None
+            if not isinstance(detail, str) or not detail.strip():
+                detail = "The booking conflicts with the current HOLD session or slot state."
+            raise HTTPException(409, detail.strip())
         if response.status_code in {401, 403} or response.status_code >= 500:
             raise HTTPException(503, "Court Service is unavailable")
         if response.status_code >= 400:
