@@ -229,6 +229,50 @@ def test_add_slots_cannot_exceed_five_held_slots(court_db, monkeypatch):
     assert current["held_slot_ids"] == [101, 102, 103, 104]
 
 
+def test_customer_five_slot_limit_includes_already_confirmed_slots(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+
+    created = create_session(court_db, 8, [101, 102, 103], "confirmed-three")
+    claim_session(court_db, created["hold_session_id"], 8, [101, 102, 103], "confirmed-three-claim")
+    confirm_session(court_db, created["hold_session_id"], 8, [101, 102, 103], "confirmed-three-confirm")
+
+    with pytest.raises(HTTPException) as error:
+        create_session(court_db, 8, [104, 105, 106], "try-six-total")
+
+    assert error.value.status_code == 409
+    assert all(court_db.get(TimeSlot, slot_id).status == "AVAILABLE" for slot_id in (104, 105, 106))
+
+
+def test_customer_cannot_add_sixth_slot_after_confirmed_and_active_holds(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+
+    confirmed = create_session(court_db, 8, [101, 102, 103], "confirmed-three-add-test")
+    claim_session(court_db, confirmed["hold_session_id"], 8, [101, 102, 103], "confirmed-three-add-claim")
+    confirm_session(court_db, confirmed["hold_session_id"], 8, [101, 102, 103], "confirmed-three-add-confirm")
+    active = create_session(court_db, 8, [104, 105], "active-two-add-test")
+
+    with pytest.raises(HTTPException) as error:
+        add_slots(court_db, active["hold_session_id"], 8, [106], "add-sixth-slot")
+
+    assert error.value.status_code == 422
+    assert court_db.get(TimeSlot, 106).status == "AVAILABLE"
+
+
+def test_owner_walk_in_can_use_customer_limit_bypass(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+
+    result = create_session(
+        court_db, 8, [101, 102, 103, 104, 105, 106],
+        "walk-in-six-slots", enforce_customer_limits=False,
+    )
+
+    assert len(result["held_slot_ids"]) == 6
+    assert result["status"] == "ACTIVE"
+
+
 def test_create_session_rejects_mixed_court_or_date_atomically(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13, court_id=5)
