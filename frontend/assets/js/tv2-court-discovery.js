@@ -54,7 +54,7 @@
 
   function setMessage(element, message, kind) {
     if (!element) return;
-    element.className = kind === "error" ? "alert alert-danger" : kind === "empty" ? "alert alert-light" : "text-secondary";
+    element.className = kind === "error" ? "alert alert-danger" : kind === "warning" ? "alert alert-warning" : kind === "empty" ? "alert alert-light" : "text-secondary";
     element.textContent = message || "";
   }
 
