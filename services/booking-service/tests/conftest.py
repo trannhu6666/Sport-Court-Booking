@@ -29,7 +29,7 @@ class FakeCourt:
     def _snapshot(self, session_id):
         return self.sessions[session_id]
 
-    def create_session(self, customer_id, slot_ids, idempotency_key):
+    def create_session(self, customer_id, slot_ids, idempotency_key, enforce_customer_limits=True):
         replay = self.idempotency_responses.get(("create", idempotency_key))
         if replay is not None:
             return deepcopy(replay)
