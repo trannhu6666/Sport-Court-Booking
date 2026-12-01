@@ -439,7 +439,9 @@ def create_walk_in_booking(
             raise HTTPException(409, "An active booking already exists for one or more selected slots")
 
     booking_code = f"BK-{token_hex(8).upper()}"
-    hold = court_gateway.create_session(principal.user_id, selected_ids, request_key)
+    hold = court_gateway.create_session(
+        principal.user_id, selected_ids, request_key, enforce_customer_limits=False
+    )
     try:
         hold = court_gateway.get_session(hold["hold_session_id"], principal.user_id)
         if hold["expires_at"] <= utcnow() or hold["held_slot_ids"] != selected_ids:
