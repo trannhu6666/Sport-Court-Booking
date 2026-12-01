@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List
 import httpx
+from sqlalchemy.exc import IntegrityError
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.config import settings
@@ -16,17 +17,40 @@ from app.security import require_role
 
 router = APIRouter(prefix="/api/v1", tags=["Court Reviews"])
 
-ELIGIBLE_BOOKING_STATUSES = {"CONFIRMED", "CHECKED_IN", "COMPLETED"}
 
+async def verify_completed_booking(
+    booking_id: int,
+    court_id: int,
+    raw_token: str,
+) -> bool:
+    url = f"{settings.BOOKING_SERVICE_URL}/api/v1/bookings/{booking_id}"
+    headers = {"Authorization": f"Bearer {raw_token}"}
 
-def _extract_bookings_list(payload: Any) -> List[Dict[str, Any]]:
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, dict):
-        for key in ("items", "data", "results", "bookings"):
-            if isinstance(payload.get(key), list):
-                return payload[key]
-    return []
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url, headers=headers)
+
+            if resp.status_code == 404:
+                return False
+
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to verify completed booking",
+                )
+
+            booking = resp.json()
+
+            return (
+                int(booking.get("court_id", 0)) == int(court_id)
+                and str(booking.get("status", "")).upper() == "COMPLETED"
+            )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Booking Service unavailable to verify booking",
+        )
 
 
 async def verify_customer_booking_eligibility(court_id: int, raw_token: str) -> bool:
@@ -137,14 +161,33 @@ async def create_court_review(
             detail="Review comment cannot be empty",
         )
 
-    eligible = await verify_customer_booking_eligibility(court_id, user["raw_token"])
+    
+    eligible = await verify_completed_booking(
+        data.booking_id,
+        court_id,
+        user["raw_token"],
+    )
+
     if not eligible:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You must have a confirmed, checked-in, or completed booking for this court to submit a review",
+            detail="Only customers with a completed booking for this court can submit a review",
+        )
+
+    existing_review = (
+        db.query(CourtReview)
+        .filter(CourtReview.booking_id == data.booking_id)
+        .first()
+    )
+
+    if existing_review:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This booking has already been reviewed",
         )
 
     review = CourtReview(
+        booking_id=data.booking_id,
         court_id=court_id,
         customer_id=user["user_id"],
         customer_name=str(user["full_name"])[:100],
@@ -152,10 +195,20 @@ async def create_court_review(
         comment=comment_clean,
         status="VISIBLE",
     )
+    
     db.add(review)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This booking has already been reviewed",
+        )
+
     db.refresh(review)
     return review
+
 
 
 @router.put("/reviews/{review_id}", response_model=ReviewOut)

@@ -205,8 +205,6 @@
     var reviewList = document.querySelector("[data-review-list]");
     var reviewAverage = document.querySelector("[data-review-average]");
     var reviewCount = document.querySelector("[data-review-count]");
-    var reviewForm = document.querySelector("[data-review-form]");
-    var reviewSubmit = document.querySelector("[data-review-submit]");
 
     function reviewDate(value) {
       if (!value) return "Date unavailable";
@@ -238,7 +236,7 @@
       if (!reviews.length) {
         reviewList.innerHTML =
           '<p class="text-secondary mb-0">' +
-          'No reviews yet. Be the first to review this court.' +
+          'No reviews have been published for this court yet.' +
           '</p>';
         return;
       }
@@ -288,51 +286,6 @@
       });
     }
 
-    if (reviewForm) {
-      reviewForm.addEventListener("submit", async function (event) {
-        event.preventDefault();
-
-        if (!selectedCourt || !window.TV3) return;
-
-        var rating = Number(reviewForm.elements.rating.value);
-        var comment = reviewForm.elements.comment.value.trim();
-
-        if (!comment) {
-          reviewMessage.textContent = "Please enter a review.";
-          return;
-        }
-
-        reviewSubmit.disabled = true;
-        reviewSubmit.textContent = "Submitting...";
-
-        try {
-          await window.TV3.request(
-            "court",
-            "/api/v1/courts/" +
-            encodeURIComponent(selectedCourt.id) +
-            "/reviews",
-            {
-              method: "POST",
-              body: JSON.stringify({
-                rating: rating,
-                comment: comment
-              })
-            }
-          );
-
-          reviewForm.elements.comment.value = "";
-          reviewMessage.textContent = "Review submitted successfully.";
-
-          await loadCourtReviews(selectedCourt.id);
-        } catch (error) {
-          reviewMessage.textContent =
-            window.TV3.apiError(error);
-        } finally {
-          reviewSubmit.disabled = false;
-          reviewSubmit.textContent = "Submit review";
-        }
-      });
-    }
     var selectionInFlight = false;
     var selectionOperationKey = null;
     var selectionOperationIdentity = null;
@@ -411,18 +364,37 @@
       });
     }
 
+
+
     list.addEventListener("click", function (event) {
       var button = event.target.closest("[data-view-slots]");
-      loadCourtReviews(selectedCourt.id);
       if (!button) return;
-      selectedCourt = JSON.parse(button.dataset.court);
+
+      try {
+        selectedCourt = JSON.parse(button.dataset.court);
+      } catch (error) {
+        setMessage(slotMessage, "Court information is invalid. Please reload the page.", "error");
+        return;
+      }
+
       selectedSlots.clear();
       renderSelection();
-      document.querySelector("[data-selected-court-name]").textContent = selectedCourt.name;
+
+      document.querySelector("[data-selected-court-name]").textContent =
+        selectedCourt.name;
+
       slotPicker.hidden = false;
       loadSlots();
-      slotPicker.scrollIntoView({ behavior: "smooth", block: "start" });
+
+      loadCourtReviews(selectedCourt.id);
+
+      slotPicker.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
     });
+
+
     dateInput.value = todayVn();
     dateInput.min = todayVn();
     if (params.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(params.get("date")) && params.get("date") >= todayVn()) dateInput.value = params.get("date");
