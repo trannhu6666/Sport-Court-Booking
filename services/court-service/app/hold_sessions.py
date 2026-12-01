@@ -446,6 +446,10 @@ def create_session(
         .order_by(HoldSession.id)
         .with_for_update()
     ).all()
+    replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
+    if replay is not None:
+        return replay
+
     active_session = db.scalar(
         select(HoldSession.id)
         .where(
@@ -453,6 +457,7 @@ def create_session(
             HoldSession.status.in_(("ACTIVE", "CHECKOUT")),
         )
         .limit(1)
+        .with_for_update()
     )
     if active_session is not None:
         raise HTTPException(
@@ -461,9 +466,6 @@ def create_session(
         )
 
     slots = _lock_slots(db, canonical_ids)
-    replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
-    if replay is not None:
-        return replay
     if len(slots) != len(canonical_ids):
         raise HTTPException(404, "One or more time slots were not found")
     validation_time = utc_now()
