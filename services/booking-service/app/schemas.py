@@ -22,6 +22,10 @@ class BookingCreate(BaseModel):
         return self.slot_ids if self.slot_ids is not None else [int(self.slot_id)]
 
 
+class BookingSlotReplace(BaseModel):
+    new_slot_id: int = Field(gt=0)
+
+
 class WalkInBookingCreate(BaseModel):
     slot_ids: list[int] = Field(min_length=1, max_length=20)
     guest_name: str = Field(min_length=1, max_length=120)

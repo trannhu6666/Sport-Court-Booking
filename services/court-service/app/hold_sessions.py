@@ -612,6 +612,77 @@ def add_slots(
 
 
 @_retry_transaction
+def replace_slot(
+    db: Session,
+    session_id: str,
+    old_slot_id: int,
+    new_slot_id: int,
+    customer_id: int,
+    idempotency_key: str,
+) -> dict:
+    if old_slot_id == new_slot_id:
+        raise HTTPException(422, "Choose a different time slot")
+    op_type = "REPLACE_SLOT"
+    payload = {
+        "session_id": session_id,
+        "old_slot_id": old_slot_id,
+        "new_slot_id": new_slot_id,
+        "customer_id": customer_id,
+    }
+    digest = _payload_hash(op_type, payload)
+    replay = _replay(db, idempotency_key, op_type, digest)
+    if replay is not None:
+        return replay
+
+    session, memberships, slot_rows = _lock_session_and_slots(db, session_id, [new_slot_id])
+    replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
+    if replay is not None:
+        return replay
+    _owner_matches(session, customer_id)
+    if new_slot_id not in slot_rows:
+        raise HTTPException(404, "Replacement time slot was not found")
+
+    by_id = {int(item.slot_id): item for item in memberships}
+    old_membership = by_id.get(old_slot_id)
+    old_slot = slot_rows.get(old_slot_id)
+    new_slot = slot_rows[new_slot_id]
+    if old_membership is None or old_slot is None:
+        raise HTTPException(404, "Original selected slot was not found")
+    now = utc_now()
+    if _expire_if_needed(db, session, memberships, slot_rows, now):
+        raise HTTPException(409, "HOLD session has expired")
+    if session.status != "ACTIVE":
+        raise HTTPException(409, "Slots can only be changed while the HOLD session is ACTIVE")
+    if (
+        old_membership.state != "HELD"
+        or old_membership.active_slot_id != old_slot_id
+        or old_slot.status != "HOLD"
+    ):
+        raise HTTPException(409, "Original slot is no longer held by this session")
+    target_membership = by_id.get(new_slot_id)
+    if target_membership is not None and target_membership.state in {"HELD", "CONFIRMED"}:
+        raise HTTPException(409, "Replacement slot is already selected")
+    court, venue, amount = _validate_new_slot(
+        db, new_slot, now, int(session.court_id), session.slot_date, session.id
+    )
+
+    # Both slot rows are locked in ascending ID order. No intermediate state
+    # is committed: if the replacement is unavailable, the original HOLD stays.
+    old_slot.status = "AVAILABLE"
+    old_slot.hold_expires_at = None
+    old_slot.version += 1
+    old_membership.state = "RELEASED"
+    old_membership.active_slot_id = None
+    old_membership.updated_at = _db_utc(now)
+    _record_hold(db, session, new_slot, court, venue, amount, now)
+    session.version += 1
+    return _complete_operation(
+        db, idempotency_key, op_type, digest, session_id,
+        lambda: _snapshot(session, _session_slots(db, session_id)),
+    )
+
+
+@_retry_transaction
 def release_slot(
     db: Session, session_id: str, slot_id: int, customer_id: int, idempotency_key: str
 ) -> dict:

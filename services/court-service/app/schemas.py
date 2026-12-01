@@ -218,6 +218,11 @@ class HoldSessionAddSlots(BaseModel):
     slot_ids: List[int] = Field(min_length=1)
 
 
+class HoldSessionReplaceSlot(BaseModel):
+    customer_id: int = Field(gt=0)
+    new_slot_id: int = Field(gt=0)
+
+
 class HoldSessionOwner(BaseModel):
     customer_id: int = Field(gt=0)
 

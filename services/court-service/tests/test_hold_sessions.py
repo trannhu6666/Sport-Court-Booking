@@ -22,6 +22,7 @@ from app.hold_sessions import (
     get_session,
     release_session,
     release_slot,
+    replace_slot,
     _retry_transaction,
 )
 from app.models import Court, HoldOperation, HoldSession, HoldSessionSlot, SportCategory, TimeSlot, Venue
@@ -419,6 +420,72 @@ def test_customer_ownership_is_checked_for_mutations(court_db, monkeypatch):
         add_slots(court_db, created["hold_session_id"], 999, [101], "other-key")
     assert error.value.status_code == 403
     assert court_db.get(TimeSlot, 101).status == "HOLD"
+
+
+def test_replace_slot_is_atomic_keeps_expiry_and_reuses_session(court_db, monkeypatch):
+    future_slot(court_db, 101, 11)
+    future_slot(court_db, 102, 13)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    created = create_session(court_db, 8, [101], "replace-create")
+    expiry = created["expires_at"]
+
+    result = replace_slot(court_db, created["hold_session_id"], 101, 102, 8, "replace-one")
+
+    assert result["status"] == "ACTIVE"
+    assert result["expires_at"] == expiry
+    assert sorted((slot["slot_id"], slot["status"]) for slot in result["slots"]) == [
+        (101, "RELEASED"), (102, "HELD")
+    ]
+    assert court_db.get(TimeSlot, 101).status == "AVAILABLE"
+    assert court_db.get(TimeSlot, 102).status == "HOLD"
+    assert court_db.get(HoldSession, created["hold_session_id"]).version == 2
+
+
+def test_failed_replace_keeps_original_slot_held(court_db, monkeypatch):
+    future_slot(court_db, 101, 11)
+    future_slot(court_db, 102, 13)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    original = create_session(court_db, 8, [101], "replace-original")
+    other = create_session(court_db, 9, [102], "replace-other")
+
+    with pytest.raises(HTTPException) as error:
+        replace_slot(court_db, original["hold_session_id"], 101, 102, 8, "replace-conflict")
+
+    assert error.value.status_code == 409
+    assert court_db.get(TimeSlot, 101).status == "HOLD"
+    assert court_db.get(TimeSlot, 102).status == "HOLD"
+    assert get_session(court_db, original["hold_session_id"], 8)["slots"][0]["status"] == "HELD"
+    assert other["status"] == "ACTIVE"
+
+
+def test_replace_slot_preserves_five_slot_limit(court_db, monkeypatch):
+    for slot_id, hour in zip(range(101, 107), range(11, 17)):
+        future_slot(court_db, slot_id, hour)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    created = create_session(court_db, 8, [101, 102, 103, 104, 105], "replace-five-create")
+
+    result = replace_slot(court_db, created["hold_session_id"], 101, 106, 8, "replace-five")
+
+    assert result["status"] == "ACTIVE"
+    assert sorted(slot["slot_id"] for slot in result["slots"] if slot["status"] == "HELD") == [
+        102, 103, 104, 105, 106
+    ]
+    assert result["expires_at"] == created["expires_at"]
+
+
+def test_replace_slot_is_rejected_after_checkout_is_claimed(court_db, monkeypatch):
+    future_slot(court_db, 101, 11)
+    future_slot(court_db, 102, 13)
+    monkeypatch.setattr("app.hold_sessions.utc_now", lambda: NOW)
+    created = create_session(court_db, 8, [101], "replace-checkout-create")
+    claim_session(court_db, created["hold_session_id"], 8, [101], "replace-checkout-claim")
+
+    with pytest.raises(HTTPException) as error:
+        replace_slot(court_db, created["hold_session_id"], 101, 102, 8, "replace-after-checkout")
+
+    assert error.value.status_code == 409
+    assert court_db.get(TimeSlot, 101).status == "HOLD"
+    assert court_db.get(TimeSlot, 102).status == "AVAILABLE"
 
 
 def test_release_one_then_release_remaining_and_terminal_session(court_db, monkeypatch):

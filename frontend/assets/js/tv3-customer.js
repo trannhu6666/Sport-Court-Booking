@@ -697,14 +697,17 @@
 
     function renderBookingSlots(booking) {
       if (!checkoutSlotList) return;
-      const rows = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{
+      const allRows = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{
         slot_id: booking.slot_id, slot_date: null, start_time: booking.start_time, end_time: booking.end_time,
-        total_amount: booking.total_amount, status: booking.status
+        total_amount: booking.total_amount, status: "HELD"
       }];
+      const rows = allRows.filter((slot) => ["HELD", "CONFIRMED"].includes(slot.status));
       if (!rows.length) {
-        checkoutSlotList.innerHTML = '<div class="small text-secondary">Time details are not available for this booking.</div>';
+        checkoutSlotList.innerHTML = '<div class="small text-secondary">No active time slots remain in this booking.</div>';
         return;
       }
+      const canReplace = booking.status === "PENDING_PAYMENT" &&
+        booking.hold_session_status === "ACTIVE" && !paymentId;
       checkoutSlotList.innerHTML = rows.map((slot) => {
         const dateLabel = api.escape(slot.slot_date || slotDateTime(slot).split(" · ")[0]);
         const minutes = (api.timestamp(slot.end_time) - api.timestamp(slot.start_time)) / 60000;
@@ -714,9 +717,91 @@
         const hourlyPrice = Number.isFinite(Number(slot.price_per_hour))
           ? `${api.money(slot.price_per_hour)} / hour`
           : "Unit price unavailable for this booking";
-        return `<article class="cb-detail-slot"><div><strong>${dateLabel}</strong><div class="small text-secondary">${api.escape(slotTimeRange(slot))} · ${api.escape(duration)}</div><div class="small text-secondary">${api.escape(hourlyPrice)}</div></div><div class="text-end"><strong>${api.money(slot.total_amount)}</strong></div></article>`;
+        const replaceControl = canReplace && slot.status === "HELD"
+          ? `<div class="d-flex flex-wrap gap-2 mt-2" data-replace-control="${slot.slot_id}"><select class="form-select form-select-sm" style="max-width:260px" data-replace-select="${slot.slot_id}" aria-label="Choose replacement time"><option value="">Loading available times…</option></select><button class="btn btn-sm btn-outline-primary" type="button" data-replace-button="${slot.slot_id}" disabled>Replace time</button></div>`
+          : "";
+        return `<article class="cb-detail-slot"><div class="flex-grow-1"><strong>${dateLabel}</strong><div class="small text-secondary">${api.escape(slotTimeRange(slot))} · ${api.escape(duration)}</div><div class="small text-secondary">${api.escape(hourlyPrice)}</div>${replaceControl}</div><div class="text-end"><strong>${api.money(slot.total_amount)}</strong></div></article>`;
       }).join("");
+      if (canReplace) {
+        checkoutSlotList.insertAdjacentHTML("beforeend", '<p class="small text-secondary mb-0">Changing a time keeps your original 10-minute HOLD deadline. The total is recalculated before payment.</p>');
+      }
     }
+
+    async function loadReplacementOptions(booking) {
+      if (booking.status !== "PENDING_PAYMENT" || booking.hold_session_status !== "ACTIVE" || paymentId) return;
+      const activeRows = (booking.slots || []).filter((slot) => slot.status === "HELD");
+      if (!activeRows.length || !activeRows[0].slot_date) return;
+      const courtId = Number(booking.court_id);
+      if (!Number.isInteger(courtId) || courtId < 1) return;
+      try {
+        const available = await api.request(
+          "court",
+          `/api/v1/courts/${encodeURIComponent(courtId)}/slots?date=${encodeURIComponent(activeRows[0].slot_date)}`
+        );
+        if (!Array.isArray(available)) throw new Error("Available times could not be loaded.");
+        const activeIds = new Set(activeRows.map((slot) => Number(slot.slot_id)));
+        const candidates = available.filter((slot) => {
+          const startClock = String(slot.start_time || "").slice(0, 8);
+          const startsAt = Date.parse(`${activeRows[0].slot_date}T${startClock}+07:00`);
+          return slot.status === "AVAILABLE" && !activeIds.has(Number(slot.id)) &&
+            Number.isFinite(startsAt) && startsAt > Date.now();
+        });
+        checkoutSlotList.querySelectorAll("[data-replace-select]").forEach((select) => {
+          const oldId = select.dataset.replaceSelect;
+          select.innerHTML = '<option value="">Choose another available time</option>' + candidates.map((slot) => {
+            const label = `${String(slot.start_time).slice(0, 5)}–${String(slot.end_time).slice(0, 5)}`;
+            return `<option value="${api.escape(slot.id)}">${api.escape(label)}</option>`;
+          }).join("");
+          select.disabled = candidates.length === 0;
+          const button = checkoutSlotList.querySelector(`[data-replace-button="${CSS.escape(oldId)}"]`);
+          if (button) button.disabled = true;
+          if (!candidates.length) select.innerHTML = '<option value="">No other available times</option>';
+        });
+      } catch (error) {
+        api.showMessage(message, `Could not load replacement times. ${api.apiError(error)}`, "warning");
+      }
+    }
+
+    checkoutSlotList?.addEventListener("change", (event) => {
+      const select = event.target.closest("[data-replace-select]");
+      if (!select) return;
+      const button = checkoutSlotList.querySelector(`[data-replace-button="${CSS.escape(select.dataset.replaceSelect)}"]`);
+      if (button) button.disabled = !select.value;
+    });
+
+    checkoutSlotList?.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-replace-button]");
+      if (!button || button.disabled || !currentBooking || !bookingId) return;
+      const oldSlotId = Number(button.dataset.replaceButton);
+      const select = checkoutSlotList.querySelector(`[data-replace-select="${CSS.escape(String(oldSlotId))}"]`);
+      const newSlotId = Number(select && select.value);
+      if (!Number.isInteger(newSlotId) || newSlotId < 1) return;
+      const keyIdentity = `${bookingId}:${oldSlotId}:${newSlotId}`;
+      const key = operationKey("replace-slot", keyIdentity, null);
+      api.withBusy(button, true, "Replacing…");
+      try {
+        const updated = await api.request(
+          "booking",
+          `/api/v1/bookings/${encodeURIComponent(bookingId)}/slots/${encodeURIComponent(oldSlotId)}/replace`,
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": key },
+            body: JSON.stringify({ new_slot_id: newSlotId })
+          }
+        );
+        clearOperationKey("replace-slot", keyIdentity);
+        currentBooking = updated;
+        bookingStatus = updated.status;
+        await loadBooking();
+        api.showMessage(message, "Time slot changed. Your original HOLD deadline has not been extended.", "success");
+      } catch (error) {
+        clearOperationKey("replace-slot", keyIdentity);
+        api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
+        try { await loadBooking(); } catch (_) { /* Keep the replacement error visible. */ }
+      } finally {
+        if (button.isConnected) api.withBusy(button, false);
+      }
+    });
 
     // VNPay redirects back with signed query parameters. They are a navigation
     // hint only; only Payment Service can report the durable payment outcome.
@@ -766,6 +851,7 @@
       api.text(document.querySelector("#hold-expiry"), booking.hold_expires_at ? dateTimeHcmc(booking.hold_expires_at) : "Unavailable");
       renderStatus(document.querySelector("#booking-state"), booking.status);
       renderBookingSlots(booking);
+      await loadReplacementOptions(booking);
       bookingDisplayReady = true;
       if (bookingPanel) bookingPanel.hidden = false;
       if (paymentOptionsPanel) paymentOptionsPanel.hidden = booking.status !== "PENDING_PAYMENT" && !paymentId;
