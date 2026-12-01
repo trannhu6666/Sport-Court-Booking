@@ -418,11 +418,15 @@ def _held_ids(memberships: list[HoldSessionSlot]) -> list[int]:
 
 @_retry_transaction
 def create_session(
-    db: Session, customer_id: int, slot_ids: list[int], idempotency_key: str
+    db: Session,
+    customer_id: int,
+    slot_ids: list[int],
+    idempotency_key: str,
+    enforce_customer_limits: bool = True,
 ) -> dict:
     if len(slot_ids) != len(set(slot_ids)):
         raise HTTPException(422, "Duplicate slot IDs are not allowed")
-    if len(slot_ids) > 5:
+    if enforce_customer_limits and len(slot_ids) > 5:
         raise HTTPException(422, "A booking can hold at most five slots")
     canonical_ids = sorted(slot_ids)
     op_type = "CREATE"
@@ -437,33 +441,35 @@ def create_session(
     # second three-attempt retry around the expiry transaction.
     _expire_due_sessions(db, now)
 
-    # Lock the indexed customer range as well as existing rows. On MySQL's
-    # default InnoDB isolation this serializes concurrent first-time HOLD
-    # creation for the same customer, even when no session row exists yet.
-    db.scalars(
-        select(HoldSession)
-        .where(HoldSession.customer_id == customer_id)
-        .order_by(HoldSession.id)
-        .with_for_update()
-    ).all()
+    if enforce_customer_limits:
+        # Lock the indexed customer range as well as existing rows. On MySQL's
+        # default InnoDB isolation this serializes concurrent first-time HOLD
+        # creation for the same customer, even when no session row exists yet.
+        db.scalars(
+            select(HoldSession)
+            .where(HoldSession.customer_id == customer_id)
+            .order_by(HoldSession.id)
+            .with_for_update()
+        ).all()
     replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
     if replay is not None:
         return replay
 
-    active_session = db.scalar(
-        select(HoldSession.id)
-        .where(
-            HoldSession.customer_id == customer_id,
-            HoldSession.status.in_(("ACTIVE", "CHECKOUT")),
+    if enforce_customer_limits:
+        active_session = db.scalar(
+            select(HoldSession.id)
+            .where(
+                HoldSession.customer_id == customer_id,
+                HoldSession.status.in_(("ACTIVE", "CHECKOUT")),
+            )
+            .limit(1)
+            .with_for_update()
         )
-        .limit(1)
-        .with_for_update()
-    )
-    if active_session is not None:
-        raise HTTPException(
-            409,
-            "You already have an active HOLD session. Continue or wait for it to expire before starting another booking.",
-        )
+        if active_session is not None:
+            raise HTTPException(
+                409,
+                "You already have an active HOLD session. Continue or wait for it to expire before starting another booking.",
+            )
 
     slots = _lock_slots(db, canonical_ids)
     if len(slots) != len(canonical_ids):
