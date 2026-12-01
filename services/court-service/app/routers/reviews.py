@@ -83,12 +83,6 @@ def get_court_reviews(court_id: int, db: Session = Depends(get_db)):
     )
 
 
-@router.post(
-    "/courts/{court_id}/reviews",
-    response_model=ReviewOut,
-    status_code=status.HTTP_201_CREATED,
-)
-
 @router.get("/reviews/me/booking-ids", response_model=list[int])
 def get_my_reviewed_booking_ids(
     user: Dict[str, Any] = Depends(require_role("CUSTOMER")),
