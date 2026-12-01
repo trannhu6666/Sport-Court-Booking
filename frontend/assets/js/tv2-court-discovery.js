@@ -528,6 +528,19 @@
     });
     continueButton.addEventListener("click", async function () {
       if (!selectedCourt || selectedSlots.size === 0 || selectionInFlight) return;
+      // Browsing availability is public; creating or changing a HOLD requires a Customer session.
+      // Redirect before calling Booking/Court HOLD endpoints so anonymous users never see
+      // backend HOLD-session or slot-conflict errors.
+      var auth = window.AUTH;
+      var hasCustomerSession = auth && typeof auth.hasAccessToken === "function" && auth.hasAccessToken();
+      if (!hasCustomerSession) {
+        var signIn = new URL("sign-in.html", window.location.href);
+        var next = new URL(window.location.href);
+        next.searchParams.delete("edit_booking_id");
+        signIn.searchParams.set("next", next.pathname + next.search);
+        location.assign(signIn.href);
+        return;
+      }
       var api = window.TV3;
       var navigation = window.TV3Navigation;
       if (!api || typeof api.request !== "function" || !navigation || typeof navigation.openBookingCheckout !== "function") {

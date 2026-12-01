@@ -60,14 +60,15 @@
   }
   function continueAfterSignIn() {
     var next = new URLSearchParams(root.location.search).get("next");
-    var allowedRoutes = ["/customer/my-bookings.html", "/customer/booking-detail.html", "/customer/booking-payment.html", "/customer/booking-qr.html", "/customer/checkin-success.html"];
+    var allowedRoutes = ["/customer/my-bookings.html", "/customer/booking-detail.html", "/customer/booking-payment.html", "/customer/booking-qr.html", "/customer/checkin-success.html", "/customer/court-detail.html"];
     if (next) {
       try {
         var target = new URL(next, root.location.origin);
         if (target.origin === root.location.origin && allowedRoutes.indexOf(target.pathname) >= 0) {
           var query = new URLSearchParams();
           var allowedParams = ["/customer/booking-detail.html", "/customer/booking-qr.html", "/customer/checkin-success.html"].indexOf(target.pathname) >= 0 ? ["id"] :
-            target.pathname === "/customer/booking-payment.html" ? ["booking_id", "payment_id", "slot_id", "vnpay_return"] : [];
+            target.pathname === "/customer/booking-payment.html" ? ["booking_id", "payment_id", "slot_id", "vnpay_return"] :
+            target.pathname === "/customer/court-detail.html" ? ["venue_id", "court_id", "date"] : [];
           allowedParams.forEach(function (key) {
             var value = target.searchParams.get(key);
             if (key === "vnpay_return" ? value === "1" : value && /^\d+$/.test(value)) query.set(key, value);
