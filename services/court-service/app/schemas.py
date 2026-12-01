@@ -210,6 +210,7 @@ class SlotInternalResponse(BaseModel):
 class HoldSessionCreate(BaseModel):
     customer_id: int = Field(gt=0)
     slot_ids: List[int] = Field(min_length=1)
+    enforce_customer_limits: bool = True
 
 
 class HoldSessionAddSlots(BaseModel):
