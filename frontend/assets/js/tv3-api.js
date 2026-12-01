@@ -160,16 +160,35 @@
     if (error && error.status === 404) return "We couldn't find the requested information.";
     if (error && error.status === 409) {
       const detail = String(error.message || "");
-      if (/already have an active HOLD session/i.test(detail)) {
-        return "Please complete payment for your existing booking before starting a new booking. Go to My Bookings to continue payment, or wait for the 10-minute hold to expire.";
+
+      // A customer may have only one active HOLD/checkout session at a time.
+      if (/already have an active HOLD session|active HOLD session/i.test(detail)) {
+        return "You already have a booking awaiting payment. Open My Bookings to continue that payment, or wait until its 10-minute hold expires before starting another booking.";
       }
-      if (/requested slot is no longer available|time slot is (?:held by another session|no longer available)|slot.*(?:not available|unavailable)/i.test(detail)) {
-        return "This time slot is no longer available. Please refresh the schedule and choose another available time.";
+
+      // The selected slot has been claimed by another customer or is no longer bookable.
+      if (/requested slot is no longer available|time slot is (?:held by another session|no longer available)|court slot is unavailable|slot.*(?:not available|unavailable)|already exists for one or more selected slots/i.test(detail)) {
+        return "This time slot is no longer available. Refresh the schedule and choose another available time.";
       }
-      if (/at most five slots|reserve at most five slots/i.test(detail)) {
+
+      if (/at most five slots|reserve at most five slots|between one and five time slots/i.test(detail)) {
         return "You can select up to five time slots for the same court on one day. Please adjust your selection.";
       }
-      return detail || "This action conflicts with the current booking status. Please refresh your bookings and try again.";
+
+      if (/HOLD session has expired|booking HOLD session has expired/i.test(detail)) {
+        return "Your 10-minute hold has expired. Return to the schedule, refresh availability, and select available times again.";
+      }
+
+      if (/only an ACTIVE session|slots can only be changed|session is not active|confirmed slots cannot be changed|checkout.*claimed/i.test(detail)) {
+        return "This booking can no longer be changed because checkout has started or the hold is no longer active. Open My Bookings and refresh the booking status.";
+      }
+
+      if (/original slot is no longer held|previously selected slot is no longer held|slot ownership|selection changed/i.test(detail)) {
+        return "Your selected times have changed and could not be updated. Open My Bookings, refresh this booking, and review the held times before trying again.";
+      }
+
+      // Never show internal adapter messages such as "Court HOLD session or slot conflict".
+      return "We couldn't complete this booking because its status or time-slot availability has changed. Refresh My Bookings or the schedule and try again.";
     }
     if (error && error.status === 503) return "This feature is temporarily unavailable. Please try again later.";
     return error && error.message ? error.message : "Something went wrong. Please try again.";
