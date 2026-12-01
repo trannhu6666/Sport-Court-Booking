@@ -203,10 +203,20 @@ class CourtGateway:
         except (KeyError, ValueError, TypeError, ArithmeticError):
             raise HTTPException(502, "Court HOLD session response does not match the integration contract") from None
 
-    def create_session(self, customer_id: int, slot_ids: list[int], idempotency_key: str) -> dict:
+    def create_session(
+        self,
+        customer_id: int,
+        slot_ids: list[int],
+        idempotency_key: str,
+        enforce_customer_limits: bool = True,
+    ) -> dict:
         result = self._session_request(
             "POST", "", idempotency_key,
-            json={"customer_id": customer_id, "slot_ids": slot_ids},
+            json={
+                "customer_id": customer_id,
+                "slot_ids": slot_ids,
+                "enforce_customer_limits": enforce_customer_limits,
+            },
         )
         return self._validate_session(result, customer_id, slot_ids)
 
