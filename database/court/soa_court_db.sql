@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS hold_operations (
 
 CREATE TABLE IF NOT EXISTS court_reviews (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    booking_id BIGINT NULL,
     court_id BIGINT NOT NULL,
     customer_id BIGINT NOT NULL,
     customer_name VARCHAR(100) NOT NULL,
@@ -113,7 +114,11 @@ CREATE TABLE IF NOT EXISTS court_reviews (
     report_reason VARCHAR(255) NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    CONSTRAINT fk_court_reviews_court FOREIGN KEY (court_id) REFERENCES courts(id) ON DELETE CASCADE,
+
+    CONSTRAINT fk_court_reviews_court
+        FOREIGN KEY (court_id) REFERENCES courts(id) ON DELETE CASCADE,
+
+    UNIQUE KEY uq_court_reviews_booking (booking_id),
     INDEX idx_court_reviews_court_id (court_id),
     INDEX idx_court_reviews_customer_id (customer_id)
 );

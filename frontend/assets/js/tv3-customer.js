@@ -116,18 +116,147 @@
       booking.hold_session_status === "RELEASED" && !booking.paid_at;
   }
 
-  function bookingCard(booking) {
-    const slots = Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{ start_time: booking.start_time, end_time: booking.end_time }];
-    const when = slots.map((slot) => `<div>${api.escape(slotDateTime(slot))}</div>`).join("");
-    return `<article class="cb-card p-3 h-100" data-booking-card="${api.escape(booking.id)}">
+  function bookingCard(booking, reviewedBookingIds) {
+    const slots = Array.isArray(booking.slots) && booking.slots.length
+      ? booking.slots
+      : [{ start_time: booking.start_time, end_time: booking.end_time }];
+
+    const when = slots
+      .map((slot) => `<div>${api.escape(slotDateTime(slot))}</div>`)
+      .join("");
+
+    const canReview = booking.status === "COMPLETED";
+    const hasReviewed = reviewedBookingIds.has(String(booking.id));
+
+    let reviewAction = "";
+
+    if (canReview && hasReviewed) {
+      reviewAction = `
+      <span class="badge text-bg-success align-self-center">
+        <i class="bi bi-check-circle me-1"></i>Reviewed
+      </span>`;
+    } else if (canReview) {
+      reviewAction = `
+      <button
+        class="btn btn-sm btn-outline-primary"
+        type="button"
+        data-open-review="${api.escape(booking.id)}">
+        <i class="bi bi-star me-1"></i>Review
+      </button>`;
+    }
+
+    return `
+    <article class="cb-card p-3 h-100"
+      data-booking-card="${api.escape(booking.id)}">
+
       <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start">
-        <div><div class="cb-eyebrow">${api.escape(booking.booking_code)}</div><h2 class="h5 mt-1 mb-1" data-court-name>Court ${api.escape(booking.court_id)}</h2><div class="text-secondary small" data-venue-name>Venue ${api.escape(booking.venue_id)}</div></div>
+        <div>
+          <div class="cb-eyebrow">${api.escape(booking.booking_code)}</div>
+          <h2 class="h5 mt-1 mb-1" data-court-name>
+            Court ${api.escape(booking.court_id)}
+          </h2>
+          <div class="text-secondary small" data-venue-name>
+            Venue ${api.escape(booking.venue_id)}
+          </div>
+        </div>
         ${statusBadgeMarkup(booking.status)}
       </div>
+
       <hr class="cb-divider my-3">
-      <div class="small text-secondary"><i class="bi bi-calendar3 me-2"></i><span class="d-inline-grid gap-1">${when}</span></div>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3"><div><strong>${api.money(booking.total_amount)}</strong><div class="small text-secondary" data-payment-status>Loading payment status…</div></div><div class="d-flex gap-2"><a class="btn btn-sm btn-outline-secondary" href="booking-detail.html?id=${encodeURIComponent(booking.id)}">Details</a>${cancellationEligible(booking) ? `<button class="btn btn-sm btn-outline-danger" type="button" data-cancel-booking="${api.escape(booking.id)}">Cancel</button>` : ""}</div></div>
-    </article>`;
+
+      <div class="small text-secondary">
+        <i class="bi bi-calendar3 me-2"></i>
+        <span class="d-inline-grid gap-1">${when}</span>
+      </div>
+
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+        <div>
+          <strong>${api.money(booking.total_amount)}</strong>
+          <div class="small text-secondary" data-payment-status>
+            Loading payment status…
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <a class="btn btn-sm btn-outline-secondary"
+            href="booking-detail.html?id=${encodeURIComponent(booking.id)}">
+            Details
+          </a>
+
+          ${cancellationEligible(booking) ? `
+            <button class="btn btn-sm btn-outline-danger"
+              type="button"
+              data-cancel-booking="${api.escape(booking.id)}">
+              Cancel
+            </button>
+          ` : ""}
+
+          ${reviewAction}
+        </div>
+      </div>
+
+      ${canReview && !hasReviewed ? `
+        <form class="border-top mt-3 pt-3"
+          data-review-form="${api.escape(booking.id)}"
+          hidden>
+
+          <h3 class="h6 mb-3">Rate your experience</h3>
+
+          <div class="mb-3">
+            <label class="form-label"
+              for="review-rating-${api.escape(booking.id)}">
+              Rating
+            </label>
+
+            <select
+              class="form-select"
+              id="review-rating-${api.escape(booking.id)}"
+              name="rating"
+              required>
+              <option value="">Choose rating</option>
+              <option value="5">★★★★★ - Excellent</option>
+              <option value="4">★★★★ - Good</option>
+              <option value="3">★★★ - Average</option>
+              <option value="2">★★ - Poor</option>
+              <option value="1">★ - Very poor</option>
+            </select>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label"
+              for="review-comment-${api.escape(booking.id)}">
+              Comment
+            </label>
+
+            <textarea
+              class="form-control"
+              id="review-comment-${api.escape(booking.id)}"
+              name="comment"
+              rows="3"
+              maxlength="500"
+              minlength="1"
+              placeholder="Share your experience..."
+              required></textarea>
+
+            <div class="form-text">Maximum 500 characters.</div>
+          </div>
+
+          <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-primary"
+              type="submit">
+              Submit review
+            </button>
+
+            <button class="btn btn-sm btn-outline-secondary"
+              type="button"
+              data-close-review>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ` : ""}
+    </article>
+  `;
   }
 
   async function history() {
@@ -141,9 +270,16 @@
     retry?.addEventListener("click", history, { once: true });
     let records = [];
     let offset = 0;
+    let reviewedBookingIds = new Set();
     try {
       list.innerHTML = `<div class="col-12"><div class="cb-empty"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading bookings…</div></div>`;
       records = await api.request("booking", `/api/v1/bookings/me?${api.query({ offset: 0, limit: 50 })}`);
+      const reviewedIds = await api.request(
+        "court",
+        "/api/v1/reviews/me/booking-ids"
+      );
+
+      reviewedBookingIds = new Set(reviewedIds.map(String));
       if (more) more.hidden = records.length < 50;
       function hydrateCards() {
         list.querySelectorAll("[data-booking-card]").forEach((card) => {
@@ -168,7 +304,9 @@
         const customerBookings = records.filter((booking) => !isAbandonedReleasedBooking(booking));
         const visible = customerBookings.filter((booking) => (!selected || booking.status === selected) && (!period || (period === "upcoming" ? bookingIsUpcoming(booking) : !bookingIsUpcoming(booking))) && (!term || `${booking.booking_code} ${booking.court_name || ""} ${booking.court_id}`.toLowerCase().includes(term)));
         if (visible.length) {
-          list.innerHTML = visible.map(bookingCard).join("");
+          list.innerHTML = visible
+            .map((booking) => bookingCard(booking, reviewedBookingIds))
+            .join("");
           hydrateCards();
         } else if (!customerBookings.length) {
           list.innerHTML = `<div class="col-12"><div class="cb-card cb-empty"><div class="cb-empty-icon"><i class="bi bi-calendar2-plus"></i></div><strong>No bookings yet</strong><div class="small mt-1">When you book a court, it will appear here.</div><a class="btn btn-sm btn-outline-secondary mt-3" href="find-courts.html">Explore courts</a></div></div>`;
@@ -192,6 +330,37 @@
         finally { api.withBusy(more, false); }
       });
       list.addEventListener("click", async (event) => {
+        const openReviewButton = event.target.closest("[data-open-review]");
+
+        if (openReviewButton) {
+          const bookingId = openReviewButton.dataset.openReview;
+          const card = openReviewButton.closest("[data-booking-card]");
+          const form = card?.querySelector("[data-review-form]");
+
+          if (form) {
+            form.hidden = false;
+            openReviewButton.hidden = true;
+            form.querySelector('[name="rating"]')?.focus();
+          }
+
+          return;
+        }
+
+        const closeReviewButton = event.target.closest("[data-close-review]");
+
+        if (closeReviewButton) {
+          const form = closeReviewButton.closest("[data-review-form]");
+          const card = closeReviewButton.closest("[data-booking-card]");
+
+          if (form) form.hidden = true;
+
+          if (card) {
+            const openButton = card.querySelector("[data-open-review]");
+            if (openButton) openButton.hidden = false;
+          }
+
+          return;
+        }
         const button = event.target.closest("[data-cancel-booking]");
         if (!button || button.disabled) return;
         if (!window.confirm("Cancel this booking? Eligibility is checked by the service. No refund is issued.")) return;
@@ -205,6 +374,98 @@
           render();
         } catch (error) { api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger"); }
         finally { api.withBusy(button, false); }
+      });
+      list.addEventListener("submit", async (event) => {
+        const form = event.target.closest("[data-review-form]");
+
+        if (!form) return;
+
+        event.preventDefault();
+
+        const bookingId = form.dataset.reviewForm;
+        const booking = records.find(
+          (item) => String(item.id) === String(bookingId)
+        );
+
+        if (!booking || booking.status !== "COMPLETED") {
+          api.showMessage(
+            message,
+            "Only completed bookings can be reviewed.",
+            "warning"
+          );
+          return;
+        }
+
+        if (reviewedBookingIds.has(String(bookingId))) {
+          api.showMessage(
+            message,
+            "This booking has already been reviewed.",
+            "warning"
+          );
+          render();
+          return;
+        }
+
+        const rating = Number(form.elements.rating.value);
+        const comment = form.elements.comment.value.trim();
+        const submitButton = form.querySelector('[type="submit"]');
+
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+          api.showMessage(message, "Please choose a rating from 1 to 5.", "warning");
+          return;
+        }
+
+        if (!comment) {
+          api.showMessage(message, "Please enter your review comment.", "warning");
+          return;
+        }
+
+        api.withBusy(submitButton, true, "Submitting…");
+
+        try {
+          await api.request(
+            "court",
+            `/api/v1/courts/${encodeURIComponent(booking.court_id)}/reviews`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                booking_id: Number(booking.id),
+                rating,
+                comment
+              })
+            }
+          );
+
+          reviewedBookingIds.add(String(bookingId));
+
+          render();
+
+          api.showMessage(
+            message,
+            "Your review has been submitted successfully.",
+            "success"
+          );
+
+        } catch (error) {
+          if (error.status === 409) {
+            reviewedBookingIds.add(String(bookingId));
+            render();
+
+            api.showMessage(
+              message,
+              "This booking has already been reviewed.",
+              "warning"
+            );
+          } else {
+            api.showMessage(
+              message,
+              api.apiError(error),
+              error.status === 503 ? "warning" : "danger"
+            );
+          }
+        } finally {
+          api.withBusy(submitButton, false);
+        }
       });
       render();
     } catch (error) {
@@ -546,15 +807,15 @@
       if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
       const booking = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}`);
       if (!booking || Number(booking.id) !== Number(bookingId) || typeof booking.booking_code !== "string" ||
-          typeof booking.status !== "string" || booking.total_amount == null || booking.total_amount === "" ||
-          !Number.isFinite(Number(booking.total_amount)) || Number(booking.total_amount) < 0) {
+        typeof booking.status !== "string" || booking.total_amount == null || booking.total_amount === "" ||
+        !Number.isFinite(Number(booking.total_amount)) || Number(booking.total_amount) < 0) {
         throw new Error("Booking details were incomplete. Payment is unavailable until they can be verified.");
       }
       const responseSlots = Array.isArray(booking.slots) ? booking.slots : [];
       if (responseSlots.some((slot) => !slot || slot.slot_id == null || !slot.start_time || !slot.end_time ||
-          slot.total_amount == null || slot.total_amount === "" || !Number.isFinite(Number(slot.total_amount)) ||
-          Number(slot.total_amount) < 0 || slot.price_per_hour == null || slot.price_per_hour === "" ||
-          !Number.isFinite(Number(slot.price_per_hour)) || Number(slot.price_per_hour) < 0)) {
+        slot.total_amount == null || slot.total_amount === "" || !Number.isFinite(Number(slot.total_amount)) ||
+        Number(slot.total_amount) < 0 || slot.price_per_hour == null || slot.price_per_hour === "" ||
+        !Number.isFinite(Number(slot.price_per_hour)) || Number(slot.price_per_hour) < 0)) {
         throw new Error("One or more selected time details were incomplete. Payment is unavailable until they can be verified.");
       }
       const courtInfo = await loadCheckoutCourtInfo(booking);

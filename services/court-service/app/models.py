@@ -172,7 +172,7 @@ class CourtReview(Base):
         UniqueConstraint("booking_id", name="uq_court_reviews_booking"),
     )
 
-    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    booking_id = Column(BigInteger, nullable=True)
     booking_id = Column(BigInteger, nullable=True, unique=True)
     court_id = Column(BigInteger, ForeignKey("courts.id"), nullable=False, index=True)
     customer_id = Column(BigInteger, nullable=False, index=True)
