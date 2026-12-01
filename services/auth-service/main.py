@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from metrics import setup_metrics
 
 
 load_dotenv(Path(__file__).resolve().with_name(".env"))
@@ -111,6 +112,7 @@ class DatabaseConnection:
         self.raw.close()
 
 app = FastAPI(title="Sport Court Booking Auth Service", version="1.0.0", description="TV1-owned users, authentication, profiles and RBAC")
+setup_metrics(app)
 origins = [item.strip() for item in os.getenv("AUTH_CORS_ORIGINS", "*").split(",") if item.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
 bearer = HTTPBearer(auto_error=False)

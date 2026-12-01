@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import Base, engine
 from app.models import HoldOperation, HoldSession, HoldSessionSlot
+from app.metrics import setup_metrics
 from app.hold_sessions import expiry_worker_loop
 from app.routers import admin, internal, owner, public, reviews
 
@@ -58,3 +59,6 @@ app.include_router(internal.router)
 @app.get("/health", tags=["Health"])
 def health_check():
     return {"status": "ok", "service": "court-service"}
+
+
+setup_metrics(app)

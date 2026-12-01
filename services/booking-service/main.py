@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from app.api import process_overdue_notifications, router
 from app.database import SessionLocal
+from app.metrics import setup_metrics
 
 logger = logging.getLogger(__name__)
 OVERDUE_POLL_SECONDS = 60
@@ -42,3 +43,4 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Booking Service", version="0.1.0", lifespan=lifespan)
 app.include_router(router)
+setup_metrics(app)

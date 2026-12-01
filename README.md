@@ -34,13 +34,14 @@ The API remains authoritative for identity, ownership, availability, prices, pay
 
 ## Architecture
 
-Components are Auth/User, Court, Booking, Payment, Nginx Gateway, and a shared HTML/CSS/vanilla-JavaScript frontend. Auth issues JWTs. Court owns sports, venues, courts, schedules, slots, and HOLD sessions. Booking owns booking lifecycle, check-in, and notification records. Payment owns payment attempts and payment notifications. Each service has its own MySQL database; cross-service IDs are logical references, not cross-database foreign keys.
+Components are Auth/User, Court, Booking, Payment, Nginx Gateway, Prometheus, Grafana, and a shared HTML/CSS/vanilla-JavaScript frontend. Prometheus scrapes HTTP request counts and latency from the four FastAPI services. Each service has its own MySQL database; cross-service IDs are logical references, not cross-database foreign keys.
 
 ## Technology
 
 - Python 3, FastAPI, SQLAlchemy, and Pydantic.
 - MySQL 8.0, one database per service.
 - Nginx 1.27 Alpine API Gateway and static frontend host.
+- Prometheus metrics collection and Grafana dashboards for the four API services.
 - HTML, Bootstrap, CSS, and vanilla JavaScript.
 - Docker Compose, Mailpit, optional Google Identity Services, VNPay, and Cloudinary.
 
@@ -116,12 +117,14 @@ Never use demo credentials in production.
 With default ports:
 
 - Customer sign-in: <http://localhost:8080/customer/sign-in.html>
-- Customer welcome: <http://localhost:8080/customer/welcome.html>
+- Customer home: <http://localhost:8080/customer.html>
 - Owner/Admin Management: <http://localhost:8080/management/index.html>
 - Auth API docs: <http://localhost:8001/docs>
 - Court API docs: <http://localhost:8002/docs>
 - Booking API docs: <http://localhost:8003/docs>
 - Payment API docs: <http://localhost:8004/docs>
+- Grafana dashboard: <http://localhost:3000> (default local login: `admin` / `admin`)
+- Prometheus: <http://localhost:9090>
 - Mailpit inbox: <http://localhost:8025>
 
 Host ports can be changed in `.env`; the Setup menu reads published ports from Compose when opening pages.
@@ -183,6 +186,8 @@ Normal mode enforces the configured QR check-in time window. `BOOKING_DEMO_CHECK
 | `court-service` | Sports, venues, courts, schedules, slots, HOLD, media | 8002 |
 | `booking-service` | Booking lifecycle, Customer/Owner operations, QR, notifications | 8003 |
 | `payment-service` | Payments, attempts, MOCK/VNPay, callbacks | 8004 |
+| `prometheus` | Scrapes metrics from the four API services | 9090 |
+| `grafana` | Service monitoring dashboard | 3000 |
 | `mailpit` | Local SMTP capture and inbox UI | 1025 / 8025 |
 | Four `*-db` services | Separate MySQL 8.0 databases, internal network only | — |
 
