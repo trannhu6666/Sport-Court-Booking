@@ -422,6 +422,8 @@ def create_session(
 ) -> dict:
     if len(slot_ids) != len(set(slot_ids)):
         raise HTTPException(422, "Duplicate slot IDs are not allowed")
+    if len(slot_ids) > 5:
+        raise HTTPException(422, "A booking can hold at most five slots")
     canonical_ids = sorted(slot_ids)
     op_type = "CREATE"
     payload = {"customer_id": customer_id, "slot_ids": canonical_ids}
@@ -434,6 +436,30 @@ def create_session(
     # The outer create_session retry owns this full operation; avoid nesting a
     # second three-attempt retry around the expiry transaction.
     _expire_due_sessions(db, now)
+
+    # Lock the indexed customer range as well as existing rows. On MySQL's
+    # default InnoDB isolation this serializes concurrent first-time HOLD
+    # creation for the same customer, even when no session row exists yet.
+    db.scalars(
+        select(HoldSession)
+        .where(HoldSession.customer_id == customer_id)
+        .order_by(HoldSession.id)
+        .with_for_update()
+    ).all()
+    active_session = db.scalar(
+        select(HoldSession.id)
+        .where(
+            HoldSession.customer_id == customer_id,
+            HoldSession.status.in_(("ACTIVE", "CHECKOUT")),
+        )
+        .limit(1)
+    )
+    if active_session is not None:
+        raise HTTPException(
+            409,
+            "You already have an active HOLD session. Continue or wait for it to expire before starting another booking.",
+        )
+
     slots = _lock_slots(db, canonical_ids)
     replay = _replay(db, idempotency_key, op_type, digest, current_read=True)
     if replay is not None:
@@ -519,6 +545,13 @@ def add_slots(
         raise HTTPException(409, "HOLD session has expired")
     if session.status != "ACTIVE":
         raise HTTPException(409, "Only an ACTIVE session can add slots")
+    current_held_count = sum(1 for item in memberships if item.state == "HELD")
+    new_slot_count = sum(
+        1 for slot_id in canonical_ids
+        if not (current_memberships.get(slot_id) and current_memberships[slot_id].state == "HELD")
+    )
+    if current_held_count + new_slot_count > 5:
+        raise HTTPException(422, "A booking can hold at most five slots")
 
     validated = []
     for slot_id in canonical_ids:
