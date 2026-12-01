@@ -275,10 +275,12 @@
       function totals(items) {
         return { total: items.length, active: items.filter(function (item) { return item.is_active; }).length };
       }
-      adminCatalogueSummary = { status: "loaded", data: {
-        sports: totals(courtResources.sports.data), venues: totals(courtResources.venues.data),
-        courts: totals(courtResources.courts.data), time_slots: totals(courtResources.slots.data)
-      }, error: "" };
+      adminCatalogueSummary = {
+        status: "loaded", data: {
+          sports: totals(courtResources.sports.data), venues: totals(courtResources.venues.data),
+          courts: totals(courtResources.courts.data), time_slots: totals(courtResources.slots.data)
+        }, error: ""
+      };
     }).catch(function (error) {
       adminCatalogueSummary = { status: "error", data: null, error: error.message || "Could not load catalogue summary." };
     }).finally(function () {
@@ -620,6 +622,53 @@
   function apiTime(value) {
     return esc(window.ManagementDateTime.formatBusinessTime(value) || "Unavailable");
   }
+
+  function bookingApiTime(value) {
+    var raw = String(value || "").trim();
+    if (!raw) return "Unavailable";
+
+    if (/^\d{2}:\d{2}(?::\d{2})?$/.test(raw)) {
+      return apiTime(raw);
+    }
+
+    var milliseconds =
+      window.ManagementDateTime.parseInstantMilliseconds(raw);
+
+    if (!Number.isFinite(milliseconds)) return "Unavailable";
+
+    return esc(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+      }).format(new Date(milliseconds))
+    );
+  }
+
+  function bookingApiDate(value) {
+    var raw = String(value || "").trim();
+    if (!raw) return "Unavailable";
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return apiDate(raw);
+    }
+
+    var milliseconds =
+      window.ManagementDateTime.parseInstantMilliseconds(raw);
+
+    if (!Number.isFinite(milliseconds)) return "Unavailable";
+
+    return esc(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric"
+      }).format(new Date(milliseconds))
+    );
+  }
+
   function apiDate(value) {
     return esc(window.ManagementDateTime.formatBusinessDate(value) || "Unavailable");
   }
@@ -912,7 +961,7 @@
         ? (resource === "courts" ? item.venue_id !== null && item.venue_id !== undefined : item.court_id !== null && item.court_id !== undefined)
         : field[0] === "owner_id" && resource === "courts"
           ? true
-        : item[field[0]] !== null && item[field[0]] !== undefined && item[field[0]] !== "";
+          : item[field[0]] !== null && item[field[0]] !== undefined && item[field[0]] !== "";
     }).map(function (field) {
       var value = item[field[0]];
       if (resource === "courts" && field[0] === "venue_id") {
@@ -1204,7 +1253,7 @@
     return heading(active, '<button class="btn btn-outline-secondary" data-court-refresh><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>') +
       stats("court-overview", values, true) +
       '<p class="text-secondary small">' + (dataMode === "demo" ? "Sample counts are for preview only. Active slots are sample schedule entries." : "Slot counts show availability for today on active venues and courts. Court Service remains authoritative for holds and bookings.") + '</p>' +
-      (anyError ? (gatewayError ? resourceError("catalogue information", "Could not load the latest information." ) : resourceError("catalogue information", "One or more lists could not be loaded.")) : "") +
+      (anyError ? (gatewayError ? resourceError("catalogue information", "Could not load the latest information.") : resourceError("catalogue information", "One or more lists could not be loaded.")) : "") +
       '<div class="content-grid">' + panel("Venue catalogue", venueBody, dataMode === "demo" ? "Demo data" : "Your venues") +
       panel("Court data", '<div class="panel-body"><p class="mb-2">Sports: ' + (sports.status === "loaded" ? sports.data.length : "?") + '</p><p class="mb-2">Venues: ' + (venues.status === "loaded" ? venues.data.length : "?") + '</p><p class="mb-2">Courts: ' + (courts.status === "loaded" ? courts.data.length : "?") + '</p><p class="mb-0">Active time slots: ' + activeSlots + '</p></div>', "Sports, venues, courts, and schedules") +
       '</div><div class="mt-3 d-flex gap-2"><a class="btn btn-outline-secondary btn-sm" href="#/venues">Open venues and courts</a><a class="btn btn-outline-secondary btn-sm" href="#/schedule">Open schedule</a></div>';
@@ -1322,9 +1371,21 @@
         var booking = item.booking || {};
         var customer = booking.guest_name || booking.customer_name || "Customer";
         var slots = Array.isArray(booking.slots) ? booking.slots.filter(function (slot) { return slot.status === "CONFIRMED"; }) : [];
+
         var timing = slots.length
-          ? slots.map(function (slot) { return '<div class="text-nowrap">' + apiDate(slot.slot_date) + ' · ' + apiTime(slot.start_time) + '–' + apiTime(slot.end_time) + '</div>'; }).join("")
-          : '<div>' + apiDate(booking.start_time) + ' · ' + apiTime(booking.start_time) + '–' + apiTime(booking.end_time) + '</div>';
+          ? slots.map(function (slot) {
+            return '<div class="text-nowrap">' +
+              apiDate(slot.slot_date) + ' · ' +
+              bookingApiTime(slot.start_time) + '–' +
+              bookingApiTime(slot.end_time) +
+              '</div>';
+          }).join("")
+          : '<div>' +
+          bookingApiDate(booking.start_time) + ' · ' +
+          bookingApiTime(booking.start_time) + '–' +
+          bookingApiTime(booking.end_time) +
+          '</div>';
+
         var elapsed = Math.max(0, Number(item.overdue_minutes) || 0);
         var duration = elapsed >= 60 ? Math.floor(elapsed / 60) + 'h ' + (elapsed % 60) + 'm' : elapsed + 'm';
         var complete = booking.status === "CHECKED_IN"
@@ -1369,8 +1430,21 @@
     if (!bookings.length) return '<tr><td colspan="10" class="text-secondary">No bookings match this search.</td></tr>';
     return bookings.map(function (booking) {
       var slots = Array.isArray(booking.slots) ? booking.slots : [];
-      var dateLabel = slots.length ? apiDate(slots[0].slot_date) : apiDate(booking.start_time);
-      var timeLabel = slots.length ? slots.map(function (slot) { return '<div class="text-nowrap">' + apiTime(slot.start_time) + ' - ' + apiTime(slot.end_time) + '</div>'; }).join("") : apiTime(booking.start_time) + ' - ' + apiTime(booking.end_time);
+
+      var dateLabel = slots.length
+        ? apiDate(slots[0].slot_date)
+        : bookingApiDate(booking.start_time);
+
+      var timeLabel = slots.length
+        ? slots.map(function (slot) {
+          return '<div class="text-nowrap">' +
+            bookingApiTime(slot.start_time) + ' - ' +
+            bookingApiTime(slot.end_time) +
+            '</div>';
+        }).join("")
+        : bookingApiTime(booking.start_time) + ' - ' +
+        bookingApiTime(booking.end_time);
+
       var completeAction = booking.status === "CHECKED_IN"
         ? '<button class="btn btn-sm btn-outline-success" type="button" data-booking-complete="' + esc(booking.id) + '" ' + (ownerCompletionPending[booking.id] ? "disabled" : "") + '>' + (ownerCompletionPending[booking.id] ? "Completing..." : "Complete") + '</button>'
         : "";
@@ -1455,11 +1529,11 @@
     var slots = walkInSlotsState.courtId === String(walkInCourtId) && walkInSlotsState.date === dateValue ? walkInSlotsState.data : [];
     var slotContent = walkInSlotsState.status === "loading" ? '<p class="small text-secondary" role="status">Loading available slots…</p>'
       : walkInSlotsState.status === "error" ? '<div class="alert alert-warning py-2" role="alert">' + esc(walkInSlotsState.error) + ' <button class="btn btn-sm btn-outline-secondary" type="button" data-walkin-retry>Retry</button></div>'
-      : !walkInCourtId ? '<p class="small text-secondary">Choose a venue and court to find available slots.</p>'
-      : !slots.length ? '<p class="small text-secondary" role="status">No available future slots for this court and date.</p>'
-      : '<div class="walkin-slot-list">' + slots.filter(function (slot) { return slot.status === "AVAILABLE" && !scheduleUtils.validateFutureStart(slot); }).map(function (slot) {
-        return '<label class="walkin-slot-option"><input class="form-check-input" type="checkbox" data-walkin-slot value="' + esc(slot.id) + '" ' + (walkInSelectedSlotIds.indexOf(Number(slot.id)) >= 0 ? "checked" : "") + '><span>' + esc(String(slot.start_time).slice(0, 5) + "–" + String(slot.end_time).slice(0, 5)) + '</span></label>';
-      }).join("") + '</div>';
+        : !walkInCourtId ? '<p class="small text-secondary">Choose a venue and court to find available slots.</p>'
+          : !slots.length ? '<p class="small text-secondary" role="status">No available future slots for this court and date.</p>'
+            : '<div class="walkin-slot-list">' + slots.filter(function (slot) { return slot.status === "AVAILABLE" && !scheduleUtils.validateFutureStart(slot); }).map(function (slot) {
+              return '<label class="walkin-slot-option"><input class="form-check-input" type="checkbox" data-walkin-slot value="' + esc(slot.id) + '" ' + (walkInSelectedSlotIds.indexOf(Number(slot.id)) >= 0 ? "checked" : "") + '><span>' + esc(String(slot.start_time).slice(0, 5) + "–" + String(slot.end_time).slice(0, 5)) + '</span></label>';
+            }).join("") + '</div>';
     var selectedSlots = slots.filter(function (slot) { return walkInSelectedSlotIds.indexOf(Number(slot.id)) >= 0 && slot.status === "AVAILABLE"; });
     var selectedCourt = courts.find(function (court) { return String(court.id) === String(walkInCourtId); });
     var estimate = selectedCourt ? selectedSlots.reduce(function (sum, slot) { return sum + walkInSlotAmount(slot, selectedCourt); }, 0) : 0;
@@ -1572,21 +1646,64 @@
   }
   function bookingSlotDetailRows(booking) {
     var slots = Array.isArray(booking.slots) ? booking.slots : [];
+
     function durationLabel(startValue, endValue) {
-      function minutes(value) {
-        var parts = String(value || "").slice(0, 5).split(":");
-        return parts.length === 2 && /^\d{2}$/.test(parts[0]) && /^\d{2}$/.test(parts[1]) ? Number(parts[0]) * 60 + Number(parts[1]) : NaN;
+      var startMs =
+        window.ManagementDateTime.parseInstantMilliseconds(startValue);
+      var endMs =
+        window.ManagementDateTime.parseInstantMilliseconds(endValue);
+
+      var duration = Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? Math.round((endMs - startMs) / 60000)
+        : NaN;
+
+      if (!Number.isFinite(duration)) {
+        function minutes(value) {
+          var match = /^(\d{2}):(\d{2})/.exec(String(value || ""));
+          return match
+            ? Number(match[1]) * 60 + Number(match[2])
+            : NaN;
+        }
+
+        duration = minutes(endValue) - minutes(startValue);
       }
-      var duration = minutes(endValue) - minutes(startValue);
-      if (!Number.isFinite(duration) || duration <= 0) return "Duration unavailable";
-      var hours = Math.floor(duration / 60), remainder = duration % 60;
-      return (hours ? hours + " h" : "") + (hours && remainder ? " " : "") + (remainder ? remainder + " min" : "") || "< 1 min";
+
+      if (!Number.isFinite(duration) || duration <= 0) {
+        return "Duration unavailable";
+      }
+
+      var hours = Math.floor(duration / 60);
+      var remainder = duration % 60;
+
+      return (hours ? hours + " h" : "") +
+        (hours && remainder ? " " : "") +
+        (remainder ? remainder + " min" : "") ||
+        "< 1 min";
     }
+
     if (!slots.length) {
-      return [["Slot " + booking.slot_id, apiDate(booking.start_time) + " · " + apiTime(booking.start_time) + " - " + apiTime(booking.end_time) + " · " + durationLabel(booking.start_time, booking.end_time) + " · " + formatBookingAmount(Number(booking.total_amount))]];
+
+      return [[
+        "Slot " + booking.slot_id,
+        bookingApiDate(booking.start_time) + " · " +
+        bookingApiTime(booking.start_time) + " - " +
+        bookingApiTime(booking.end_time) + " · " +
+        durationLabel(booking.start_time, booking.end_time) +
+        " · " +
+        formatBookingAmount(Number(booking.total_amount))
+      ]];
+
     }
     return slots.map(function (slot, index) {
-      return ["Slot " + (index + 1) + " · " + (slot.status || ""), apiDate(slot.slot_date) + " · " + apiTime(slot.start_time) + " - " + apiTime(slot.end_time) + " · " + durationLabel(slot.start_time, slot.end_time) + " · " + formatPriceVnd(slot.price_per_hour) + " · " + formatBookingAmount(Number(slot.total_amount))];
+      return [
+        "Slot " + (index + 1) + " · " + (slot.status || ""),
+        apiDate(slot.slot_date) + " · " +
+        bookingApiTime(slot.start_time) + " - " +
+        bookingApiTime(slot.end_time) + " · " +
+        durationLabel(slot.start_time, slot.end_time) + " · " +
+        formatPriceVnd(slot.price_per_hour) + " · " +
+        formatBookingAmount(Number(slot.total_amount))
+      ];
     });
   }
   function bookingDetail(booking, related) {
@@ -1851,7 +1968,7 @@
         '<select class="form-select" data-schedule-status data-focus-key="schedule-status" aria-label="Filter by status"><option value="">All statuses</option>' + (dataMode === "demo" ? '<option value="true" ' + (scheduleFilters.status === "true" ? "selected" : "") + '>Active</option><option value="false" ' + (scheduleFilters.status === "false" ? "selected" : "") + '>Inactive</option>' : ["AVAILABLE", "HOLD", "CONFIRMED", "INACTIVE"].map(function (status) { return '<option value="' + status + '" ' + (scheduleFilters.status === status ? "selected" : "") + '>' + status.replace("_", " ") + '</option>'; }).join("")) + '</select>' +
         '<button class="btn btn-outline-secondary" type="button" data-schedule-reset>Reset filters</button></div>' +
         ((dataMode === "demo" || (authUser && authUser.role === "OWNER" && canManageApi)) ? crudFormMarkup("slots", resources) : "") + statusBlock,
-      dataMode === "demo" ? "Demo refresh restores the sample Time Slots." : "Slot availability is controlled by Court Service.",
+        dataMode === "demo" ? "Demo refresh restores the sample Time Slots." : "Slot availability is controlled by Court Service.",
         "", "calendar-panel-card");
   }
   function checkinPage(active, admin) {
@@ -2045,7 +2162,7 @@
           var qrToken = String(decodedText || "").trim();
           if (epoch !== scannerEpoch || scannerInstance !== activeScanner || qrScanner !== activeScanner || scannerStopPromise || scannerState !== "scanning" || !scannerScanGate.tryBegin(qrToken)) return;
           submitOwnerCheckin(qrToken, true).then(function () { scannerScanGate.finish(); }, function () { scannerScanGate.finish(); });
-        }, function () {});
+        }, function () { });
       });
     }).then(function () {
       if (scannerInstance !== activeScanner || epoch !== scannerEpoch) return;
@@ -2264,14 +2381,16 @@
         if (amount === null) throw new Error("Payment Service returned an invalid successful payment amount.");
         return total + amount;
       }, 0n);
-      adminOverviewState = { status: "loaded", data: {
-        accounts: results[1].length,
-        owners: results[1].filter(function (user) { return user.role === "OWNER"; }).length,
-        venues: adminCatalogueSummary.data.venues.total,
-        courts: adminCatalogueSummary.data.courts.total,
-        bookings: results[2].length,
-        successfulRevenue: revenue
-      }, error: "", requestId: requestId };
+      adminOverviewState = {
+        status: "loaded", data: {
+          accounts: results[1].length,
+          owners: results[1].filter(function (user) { return user.role === "OWNER"; }).length,
+          venues: adminCatalogueSummary.data.venues.total,
+          courts: adminCatalogueSummary.data.courts.total,
+          bookings: results[2].length,
+          successfulRevenue: revenue
+        }, error: "", requestId: requestId
+      };
     }).catch(function (error) {
       if (adminOverviewState.requestId === requestId) adminOverviewState = { status: "error", data: null, error: adminApiErrorMessage(error, "list"), requestId: requestId };
     }).finally(function () {
@@ -2437,7 +2556,7 @@
     return heading("people") + demoNotice("Sample accounts are shown for preview only. Changes are not saved.") +
       stats("people", accountStats) +
       panel("Account directory", '<div class="toolbar"><div class="input-group search-field"><span class="input-group-text bg-white border-end-0"><i class="bi bi-search"></i></span><input class="form-control border-start-0" data-table-search type="search" placeholder="Search name, email or ID" aria-label="Search accounts"></div><select class="form-select" data-account-role><option value="">All roles</option><option>User</option><option>Court Owner</option></select><select class="form-select" data-account-status><option value="">All statuses</option><option>Active</option><option>Pending</option><option>Inactive</option></select></div>' +
-      '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead><tbody id="admin-account-rows">' + rows + '</tbody></table></div><div class="table-foot"><span data-account-count>Showing ' + data.people.length + ' of ' + data.people.length + ' Demo accounts</span></div>', "Demo records only");
+        '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead><tbody id="admin-account-rows">' + rows + '</tbody></table></div><div class="table-foot"><span data-account-count>Showing ' + data.people.length + ' of ' + data.people.length + ' Demo accounts</span></div>', "Demo records only");
   }
   function profilePage(active, admin) {
     var demo = !authUser;
@@ -2454,7 +2573,7 @@
     var selectedTheme = window.ManagementTheme.get();
     var appearance = '<section class="settings-card appearance-settings-card"><div class="settings-card-heading"><div><h2>Appearance</h2><p>Choose a theme for the management workspace.</p></div><i class="bi bi-palette settings-section-icon" aria-hidden="true"></i></div><div class="settings-theme-options" role="group" aria-label="Color theme"><button type="button" class="settings-theme-choice" data-theme-choice="light" aria-pressed="' + (selectedTheme === "light") + '"><i class="bi bi-sun" aria-hidden="true"></i><span>Light</span></button><button type="button" class="settings-theme-choice" data-theme-choice="dark" aria-pressed="' + (selectedTheme === "dark") + '"><i class="bi bi-moon-stars" aria-hidden="true"></i><span>Dark</span></button></div><p class="settings-theme-feedback" role="status" data-theme-status>Theme preference is saved on this device.</p></section>';
     return heading(active) + '<div class="settings-layout">' + account + appearance + '</div>';
-  }  function pageFor(active) {
+  } function pageFor(active) {
     if (active === "dashboard" || active === "admin-dashboard") return dashboard(active);
     if (active === "venues" || active === "admin-venues") return venuePage(active, active === "admin-venues");
     if (active === "schedule" || active === "admin-schedule") return schedulePage(active === "admin-schedule");
@@ -2848,16 +2967,18 @@
     var ownerRevenueRefresh = document.querySelector("[data-owner-revenue-refresh]");
     if (ownerRevenueRefresh) ownerRevenueRefresh.addEventListener("click", loadOwnerRevenueReport);
     document.querySelectorAll("[data-owner-revenue-more]").forEach(function (button) { button.addEventListener("click", loadMoreOwnerRevenuePayments); });
-    document.querySelectorAll("[data-owner-revenue-export]").forEach(function (button) { button.addEventListener("click", function () {
-      if (revenueSummaryState.status !== "loaded" || ownerRevenuePaymentsState.status === "loading-more") return;
-      var range = ownerRevenueDateRange(revenueSummaryFilters);
-      button.disabled = true;
-      fetchOwnerRevenueExport(range).then(function (payments) {
-        downloadRevenueCsv(payments, "owner-revenue-" + revenueSummaryFilters.venue_id + "-" + (range.from || "any-date") + "-to-" + (range.to || "any-date") + ".csv");
-      }).catch(function (error) {
-        toast(error && error.message ? error.message : "Could not verify all Payment records for export.");
-      }).finally(function () { button.disabled = false; });
-    }); });
+    document.querySelectorAll("[data-owner-revenue-export]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        if (revenueSummaryState.status !== "loaded" || ownerRevenuePaymentsState.status === "loading-more") return;
+        var range = ownerRevenueDateRange(revenueSummaryFilters);
+        button.disabled = true;
+        fetchOwnerRevenueExport(range).then(function (payments) {
+          downloadRevenueCsv(payments, "owner-revenue-" + revenueSummaryFilters.venue_id + "-" + (range.from || "any-date") + "-to-" + (range.to || "any-date") + ".csv");
+        }).catch(function (error) {
+          toast(error && error.message ? error.message : "Could not verify all Payment records for export.");
+        }).finally(function () { button.disabled = false; });
+      });
+    });
     document.querySelectorAll("[data-owner-revenue-retry]").forEach(function (button) { button.addEventListener("click", loadOwnerRevenueReport); });
     document.querySelectorAll("[data-owner-revenue-venues-retry]").forEach(function (button) { button.addEventListener("click", loadOwnerRevenueVenues); });
     document.querySelectorAll("[data-theme-choice]").forEach(function (button) {

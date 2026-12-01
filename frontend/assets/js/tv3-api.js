@@ -17,6 +17,7 @@
   async function request(service, path, options) {
     const opts = options || {};
     const headers = new Headers(opts.headers || {});
+    headers.set("ngrok-skip-browser-warning", "true");
     headers.set("Authorization", `Bearer ${await getAccessToken()}`);
     if (opts.body !== undefined) headers.set("Content-Type", "application/json");
     let response;

@@ -44,11 +44,14 @@
     try {
       root.localStorage.setItem(roleKey, String(user.role || ""));
       root.localStorage.setItem(userKey, JSON.stringify(user));
-    } catch (_) {}
+    } catch (_) { }
   }
-  function clearToken() { try { root.localStorage.removeItem(tokenKey); root.localStorage.removeItem(expiryKey); root.localStorage.removeItem(roleKey); root.localStorage.removeItem(userKey); } catch (_) {} sessionExpired = false; }
+  function clearToken() { try { root.localStorage.removeItem(tokenKey); root.localStorage.removeItem(expiryKey); root.localStorage.removeItem(roleKey); root.localStorage.removeItem(userKey); } catch (_) { } sessionExpired = false; }
   function request(path, options) {
-    var settings = options || {}, headers = { Accept: "application/json" };
+    var settings = options || {}, headers = {
+      Accept: "application/json",
+      "ngrok-skip-browser-warning": "true"
+    };
     if (settings.body !== undefined) headers["Content-Type"] = "application/json";
     if (settings.auth !== false && token()) headers.Authorization = "Bearer " + token();
     return root.fetch(config.apiBaseUrl.replace(/\/$/, "") + path, { method: settings.method || "GET", headers: headers, body: settings.body === undefined ? undefined : JSON.stringify(settings.body) })

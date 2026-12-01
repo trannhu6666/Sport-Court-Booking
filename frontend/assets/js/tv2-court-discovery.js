@@ -8,7 +8,12 @@
   }
 
   function request(path) {
-    return window.fetch(path, { headers: { Accept: "application/json" } }).then(function (response) {
+    return window.fetch(path, {
+      headers: {
+        Accept: "application/json",
+        "ngrok-skip-browser-warning": "true"
+      }
+    }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (body) {
         if (!response.ok) {
           var error = new Error(body && body.detail ? String(body.detail) : "Request failed (HTTP " + response.status + ").");
@@ -98,14 +103,14 @@
     function load() {
       host.textContent = "Finding places to play…";
       request("/api/v1/venues").then(function (venues) {
-      if (!Array.isArray(venues)) throw new Error("The venue information could not be loaded.");
-      var cards = venues.filter(function (venue) { return venue.status === "ACTIVE"; }).map(function (venue) { return venueCard(venue, true, "customer/"); }).filter(Boolean).slice(0, 3).join("");
-      host.className = cards ? "row g-3 mt-1" : "alert alert-light mt-3";
-      host.innerHTML = cards || "No active venues with active courts are available yet.";
-      bindImageFallbacks(host);
+        if (!Array.isArray(venues)) throw new Error("The venue information could not be loaded.");
+        var cards = venues.filter(function (venue) { return venue.status === "ACTIVE"; }).map(function (venue) { return venueCard(venue, true, "customer/"); }).filter(Boolean).slice(0, 3).join("");
+        host.className = cards ? "row g-3 mt-1" : "alert alert-light mt-3";
+        host.innerHTML = cards || "No active venues with active courts are available yet.";
+        bindImageFallbacks(host);
       }).catch(function () {
-      host.className = "alert alert-warning mt-3";
-      host.innerHTML = 'Courts are temporarily unavailable. <button class="btn btn-sm btn-outline-secondary ms-2" type="button" data-court-home-retry>Try again</button>';
+        host.className = "alert alert-warning mt-3";
+        host.innerHTML = 'Courts are temporarily unavailable. <button class="btn btn-sm btn-outline-secondary ms-2" type="button" data-court-home-retry>Try again</button>';
       });
     }
     host.addEventListener("click", function (event) {
@@ -123,7 +128,7 @@
 
     function loadSports() {
       return request("/api/v1/sports").then(function (sports) {
-      if (!Array.isArray(sports)) throw new Error("The sport filters could not be loaded.");
+        if (!Array.isArray(sports)) throw new Error("The sport filters could not be loaded.");
         sports.filter(function (sport) { return sport.status === "ACTIVE"; }).forEach(function (sport) {
           var option = document.createElement("option");
           option.value = String(sport.id);
@@ -194,6 +199,140 @@
     var continueButton = document.querySelector("[data-continue-booking]");
     var selectedCourt = null;
     var selectedSlots = new Map();
+
+    var reviewPanel = document.querySelector("[data-review-panel]");
+    var reviewMessage = document.querySelector("[data-review-message]");
+    var reviewList = document.querySelector("[data-review-list]");
+    var reviewAverage = document.querySelector("[data-review-average]");
+    var reviewCount = document.querySelector("[data-review-count]");
+    var reviewForm = document.querySelector("[data-review-form]");
+    var reviewSubmit = document.querySelector("[data-review-submit]");
+
+    function reviewDate(value) {
+      if (!value) return "Date unavailable";
+
+      var raw = String(value);
+      if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)) {
+        raw += "Z";
+      }
+
+      var date = new Date(raw);
+      if (Number.isNaN(date.getTime())) return "Date unavailable";
+
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric"
+      }).format(date);
+    }
+
+    function renderReviews(data) {
+      var reviews = Array.isArray(data.reviews) ? data.reviews : [];
+
+      reviewAverage.textContent =
+        Number(data.average_rating || 0).toFixed(1) + " / 5";
+
+      reviewCount.textContent = String(data.total_reviews || 0);
+
+      if (!reviews.length) {
+        reviewList.innerHTML =
+          '<p class="text-secondary mb-0">' +
+          'No reviews yet. Be the first to review this court.' +
+          '</p>';
+        return;
+      }
+
+      reviewList.innerHTML = reviews.map(function (review) {
+        var stars = "★".repeat(Number(review.rating || 0)) +
+          "☆".repeat(5 - Number(review.rating || 0));
+
+        var reply = review.owner_reply
+          ? '<div class="mt-2 p-2 bg-light rounded">' +
+          '<strong>Owner reply</strong><p class="mb-0">' +
+          escape(review.owner_reply) +
+          '</p></div>'
+          : "";
+
+        return '<article class="border rounded p-3">' +
+          '<div class="d-flex justify-content-between flex-wrap gap-2">' +
+          '<strong>' + escape(review.customer_name) + '</strong>' +
+          '<span class="text-warning">' + stars + '</span>' +
+          '</div>' +
+          '<p class="mb-1 mt-2">' + escape(review.comment) + '</p>' +
+          '<small class="text-secondary">' +
+          reviewDate(review.created_at) +
+          '</small>' +
+          reply +
+          '</article>';
+      }).join("");
+    }
+
+    function loadCourtReviews(courtId) {
+      if (!reviewPanel) return Promise.resolve();
+
+      reviewPanel.hidden = false;
+      reviewList.textContent = "Loading reviews...";
+      reviewMessage.textContent = "";
+
+      return request(
+        "/api/v1/courts/" +
+        encodeURIComponent(courtId) +
+        "/reviews"
+      ).then(function (data) {
+        renderReviews(data);
+      }).catch(function (error) {
+        reviewList.textContent = "";
+        reviewMessage.textContent =
+          "Could not load reviews. " + error.message;
+      });
+    }
+
+    if (reviewForm) {
+      reviewForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+
+        if (!selectedCourt || !window.TV3) return;
+
+        var rating = Number(reviewForm.elements.rating.value);
+        var comment = reviewForm.elements.comment.value.trim();
+
+        if (!comment) {
+          reviewMessage.textContent = "Please enter a review.";
+          return;
+        }
+
+        reviewSubmit.disabled = true;
+        reviewSubmit.textContent = "Submitting...";
+
+        try {
+          await window.TV3.request(
+            "court",
+            "/api/v1/courts/" +
+            encodeURIComponent(selectedCourt.id) +
+            "/reviews",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                rating: rating,
+                comment: comment
+              })
+            }
+          );
+
+          reviewForm.elements.comment.value = "";
+          reviewMessage.textContent = "Review submitted successfully.";
+
+          await loadCourtReviews(selectedCourt.id);
+        } catch (error) {
+          reviewMessage.textContent =
+            window.TV3.apiError(error);
+        } finally {
+          reviewSubmit.disabled = false;
+          reviewSubmit.textContent = "Submit review";
+        }
+      });
+    }
     var selectionInFlight = false;
     var selectionOperationKey = null;
     var selectionOperationIdentity = null;
@@ -274,6 +413,7 @@
 
     list.addEventListener("click", function (event) {
       var button = event.target.closest("[data-view-slots]");
+      loadCourtReviews(selectedCourt.id);
       if (!button) return;
       selectedCourt = JSON.parse(button.dataset.court);
       selectedSlots.clear();

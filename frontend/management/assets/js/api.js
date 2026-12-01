@@ -43,7 +43,10 @@
 
   function request(path, options) {
     var settings = options || {};
-    var headers = { Accept: "application/json" };
+    var headers = {
+      Accept: "application/json",
+      "ngrok-skip-browser-warning": "true"
+    };
     Object.keys(settings.headers || {}).forEach(function (key) { headers[key] = settings.headers[key]; });
     var token = settings.auth === false ? "" : readToken();
     if (token) headers.Authorization = "Bearer " + token;
