@@ -270,7 +270,13 @@ def internal_create_hold_session(
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
     db: Session = Depends(get_db),
 ):
-    return create_session(db, payload.customer_id, payload.slot_ids, idempotency_key)
+    return create_session(
+        db,
+        payload.customer_id,
+        payload.slot_ids,
+        idempotency_key,
+        payload.enforce_customer_limits,
+    )
 
 
 @router.post("/hold-sessions/{session_id}/slots", response_model=HoldSessionRead)
