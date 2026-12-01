@@ -610,9 +610,6 @@
     let vnpayAttemptKey = null;
     let claimKey = null;
     let createBookingKey = null;
-    let releaseAllKey = null;
-    let releasePromise = null;
-    let navigationPending = false;
     let timer;
     let successQrIssued = false;
     const bookingPanel = document.querySelector("#booking-summary");
@@ -667,100 +664,10 @@
 
     const checkoutReturnUrl = checkoutReturnTarget();
 
-    function hasReleasableSelection() {
-      return Boolean(currentBooking && currentBooking.status === "PENDING_PAYMENT" &&
-        currentBooking.hold_session_status === "ACTIVE" && !paymentId && !payment);
-    }
-
-    async function releaseActiveSelection() {
-      if (!hasReleasableSelection()) return true;
-      if (releasePromise) return releasePromise;
-      const identity = String(bookingId || currentBooking.id);
-      releaseAllKey = operationKey("release-all", identity, releaseAllKey);
-      releasePromise = (async () => {
-        try {
-          const result = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(identity)}/release`, {
-            method: "POST", headers: { "Idempotency-Key": releaseAllKey }
-          });
-          if (result.status !== "EXPIRED" || result.hold_session_status !== "RELEASED") {
-            throw new Error("We couldn't confirm that your reservation was released. Please try again.");
-          }
-          clearOperationKey("release-all", identity);
-          releaseAllKey = null;
-          currentBooking = result;
-          bookingStatus = result.status;
-          clearInterval(timer);
-          renderStatus(document.querySelector("#booking-state"), result.status);
-          renderBookingSlots(result);
-          if (bookingPanel) bookingPanel.hidden = false;
-          if (paymentOptionsPanel) paymentOptionsPanel.hidden = true;
-          payButton.hidden = true;
-          method.disabled = true;
-          if (countdown) countdown.textContent = "Not required";
-          if (checkoutLoading) checkoutLoading.hidden = true;
-          api.showMessage(message, "Your reservation has been released.", "success");
-          return true;
-        } catch (error) {
-          try {
-            await loadBooking();
-            if (!hasReleasableSelection()) return true;
-          } catch (_) { /* Keep the release failure visible when state cannot be refreshed. */ }
-          const releaseMessage = error.status === 401 ? "Your session has expired. Please sign in again." : "We couldn't release your reservation. Please try again.";
-          api.showMessage(message, releaseMessage, error.status === 401 ? "warning" : "danger");
-          return false;
-        } finally {
-          releasePromise = null;
-        }
-      })();
-      return releasePromise;
-    }
-
-    async function prepareToLeave() {
-      if (navigationPending) return false;
-      navigationPending = true;
-      if (bookingId && !currentBooking) {
-        try { await loadBooking(); }
-        catch (error) {
-          api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
-          navigationPending = false;
-          return false;
-        }
-      }
-      if (hasReleasableSelection() && !(await releaseActiveSelection())) {
-        navigationPending = false;
-        return false;
-      }
-      return true;
-    }
-
-    async function navigateAway(destination) {
-      if (await prepareToLeave()) location.assign(destination);
-    }
-
-    checkoutBackButton?.addEventListener("click", () => navigateAway(checkoutReturnUrl));
-    document.addEventListener("click", (event) => {
-      const link = event.target.closest("a[href]");
-      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target === "_blank" || link.hasAttribute("download")) return;
-      const target = new URL(link.href, location.href);
-      if (target.href === location.href || (target.origin === location.origin && target.pathname === location.pathname && target.hash)) return;
-      if (!hasReleasableSelection()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      navigateAway(target.href);
-    }, true);
-
-    window.history.pushState({ tv3CheckoutGuard: true }, "", location.href);
-    window.addEventListener("popstate", async () => {
-      if (await prepareToLeave()) {
-        window.history.back();
-      } else {
-        window.history.pushState({ tv3CheckoutGuard: true }, "", location.href);
-      }
-    });
-    window.addEventListener("beforeunload", () => {
-      // Best effort only. The browser may terminate this request; Court expiry remains authoritative.
-      if (hasReleasableSelection()) releaseActiveSelection();
-    });
+    // Leaving checkout does not release an unpaid HOLD. The Court Service
+    // keeps the reservation until its fixed 10-minute expiry, so the Customer
+    // can return from My Bookings and continue payment while time remains.
+    checkoutBackButton?.addEventListener("click", () => location.assign(checkoutReturnUrl));
 
     function operationKey(action, identity, current) {
       if (current) return current;
