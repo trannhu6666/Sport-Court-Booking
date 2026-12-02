@@ -48,7 +48,7 @@
     if (!host || host.dataset.bound === "true") return;
     host.dataset.bound = "true";
     host.addEventListener("change", function (e) { if (e.target.matches("[data-review-filter]")) { filter = e.target.value; paint(); } });
-    host.addEventListener("click", function (e) {
+    host.parentElement.addEventListener("click", function (e) {
       var retry=e.target.closest("[data-review-retry]"), reply=e.target.closest("[data-review-reply]"), cancel=e.target.closest("[data-review-reply-cancel]"),
           report=e.target.closest("[data-review-report]"), moderate=e.target.closest("[data-review-moderate]");
       if (retry) load();
