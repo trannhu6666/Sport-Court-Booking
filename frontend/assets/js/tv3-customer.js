@@ -741,6 +741,11 @@
       } catch (_) { return api.idempotencyKey(); }
     }
 
+    function clearOperationKey(action, identity) {
+      const storageKey = `tv3.booking.${action}.${identity}`;
+      try { sessionStorage.removeItem(storageKey); } catch (_) { /* Storage may be unavailable. */ }
+    }
+
     function renderBookingSlots(booking) {
       if (!checkoutSlotList) return;
       const rows = (Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{
