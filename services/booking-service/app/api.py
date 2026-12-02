@@ -654,6 +654,7 @@ def my_bookings(principal: Principal = Depends(current_principal), db: Session =
     )
     visible_booking = or_(
         Booking.status != "PENDING_PAYMENT",
+        Booking.hold_session_status == "CHECKOUT",
         Booking.payment_handoff_active.is_(True),
         Booking.payment_failed_at.is_not(None),
         Booking.paid_at.is_not(None),
