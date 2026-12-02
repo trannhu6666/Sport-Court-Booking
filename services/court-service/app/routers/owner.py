@@ -21,6 +21,7 @@ from app.schemas import (
     CourtUpdate,
     MediaOut,
     ReviewOut,
+    ReviewManagementOut,
     ReviewReplyIn,
     ReviewReportIn,
     SlotBatchCreate,
@@ -664,6 +665,42 @@ def update_slot_status(
     db.commit()
     db.refresh(slot)
     return slot
+
+
+@router.get("/reviews", response_model=List[ReviewManagementOut])
+def list_owner_reviews(
+    user: Dict[str, Any] = Depends(require_role("OWNER")),
+    db: Session = Depends(get_db),
+):
+    reviews = (
+        db.query(CourtReview)
+        .join(Court, Court.id == CourtReview.court_id)
+        .join(Venue, Venue.id == Court.venue_id)
+        .options(joinedload(CourtReview.court).joinedload(Court.venue))
+        .filter(Venue.owner_id == user["user_id"])
+        .order_by(CourtReview.created_at.desc(), CourtReview.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": review.id,
+            "court_id": review.court_id,
+            "court_name": review.court.name,
+            "venue_id": review.court.venue.id,
+            "venue_name": review.court.venue.name,
+            "customer_id": review.customer_id,
+            "customer_name": review.customer_name,
+            "rating": review.rating,
+            "comment": review.comment,
+            "owner_reply": review.owner_reply,
+            "replied_at": review.replied_at,
+            "status": review.status,
+            "report_reason": review.report_reason,
+            "created_at": review.created_at,
+            "updated_at": review.updated_at,
+        }
+        for review in reviews
+    ]
 
 
 @router.post("/reviews/{review_id}/reply", response_model=ReviewOut)

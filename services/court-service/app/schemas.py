@@ -182,6 +182,24 @@ class CourtReviewsResponse(BaseModel):
     has_more: bool = False
 
 
+class ReviewManagementOut(BaseModel):
+    id: int
+    court_id: int
+    court_name: str
+    venue_id: int
+    venue_name: str
+    customer_id: int
+    customer_name: str
+    rating: int
+    comment: str
+    owner_reply: Optional[str] = None
+    replied_at: Optional[datetime] = None
+    status: str
+    report_reason: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class StatusPatchIn(BaseModel):
     status: str
 

@@ -755,3 +755,28 @@ button, input, select { font: inherit; }
 [data-theme="dark"] .record-details-grid .detail-row,
 [data-theme="dark"] .booking-detail-grid .detail-row { border-color: var(--line); }
 [data-theme="dark"] .qr-scanner-status--idle { background: #303d34; color: #d1ddd4 !important; }
+
+/* Owner and Admin review management */
+.review-workspace { display:grid; gap:18px; }
+.review-page-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:2px; }
+.review-page-heading h1 { margin:0; font-size:clamp(22px,2.2vw,28px); font-weight:700; letter-spacing:-.04em; }
+.review-page-heading p:last-child { margin:7px 0 0; color:var(--muted); font-size:14px; }
+.review-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:13px; }
+.review-toolbar .form-select { width:min(190px,48%); }
+.review-list { display:grid; gap:12px; }
+.review-card { padding:18px; border:1px solid var(--line); border-radius:12px; background:#fff; box-shadow:var(--card-shadow); }
+.review-card-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.review-card-top strong,.review-card-top small { display:block; }
+.review-card-top strong { margin-top:4px; color:var(--ink); font-size:14px; }
+.review-card-top small { margin-top:2px; color:var(--muted); font-size:12px; }
+.review-stars { color:#d69b24; letter-spacing:2px; font-size:16px; }
+.review-stars span { color:#d9dfda; }
+.review-comment { margin:14px 0 12px; color:#3e4d43; white-space:pre-wrap; overflow-wrap:anywhere; }
+.review-location { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); font-size:13px; }
+.review-owner-reply,.review-report-reason { margin-top:13px; padding:11px 13px; border-radius:8px; background:#f4f8f4; color:#536359; font-size:13px; }
+.review-owner-reply p { margin:5px 0; white-space:pre-wrap; }
+.review-owner-reply small { color:var(--muted); }
+.review-report-reason { background:#fff7e9; }
+.review-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
+.review-reply-form { margin-top:13px; padding-top:13px; border-top:1px solid var(--line); }
+@media (max-width:600px) { .review-page-heading { flex-direction:column; } .review-toolbar { align-items:flex-start; flex-direction:column; } .review-toolbar .form-select { width:100%; } }
