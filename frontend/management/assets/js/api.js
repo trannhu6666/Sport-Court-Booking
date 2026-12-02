@@ -82,7 +82,7 @@
     var scope = role === "ADMIN" ? "admin" : "owner";
     return window.fetch(gatewayBasePath + "/api/v1/" + scope + "/courts/" + encodeURIComponent(courtId) + "/media", {
       method: "POST",
-      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+      headers: { Accept: "application/json", Authorization: "Bearer " + token, "ngrok-skip-browser-warning": "true" },
       body: body
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (result) {
@@ -109,7 +109,7 @@
     var scope = role === "ADMIN" ? "admin" : "owner";
     return window.fetch(gatewayBasePath + "/api/v1/" + scope + "/venues/" + encodeURIComponent(venueId) + "/image", {
       method: "POST",
-      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+      headers: { Accept: "application/json", Authorization: "Bearer " + token, "ngrok-skip-browser-warning": "true" },
       body: body
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (result) {
