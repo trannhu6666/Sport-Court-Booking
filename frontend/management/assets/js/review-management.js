@@ -10,7 +10,8 @@
     var stars = Math.max(0, Math.min(5, Number(r.rating) || 0)), actions = "";
     if (isAdmin()) actions = '<div class="review-actions">' + (r.status === "HIDDEN" ?
       '<button class="btn btn-sm btn-outline-success" data-review-moderate="VISIBLE" data-review-id="' + esc(r.id) + '">Show review</button>' :
-      '<button class="btn btn-sm btn-outline-danger" data-review-moderate="HIDDEN" data-review-id="' + esc(r.id) + '">Hide review</button>') + '</div>';
+      '<button class="btn btn-sm btn-outline-danger" data-review-moderate="HIDDEN" data-review-id="' + esc(r.id) + '">Hide review</button>') +
+      '<button class="btn btn-sm btn-danger" data-review-delete="' + esc(r.id) + '"><i class="bi bi-trash me-1"></i>Delete review</button></div>';
     else if (r.status !== "HIDDEN") actions = '<div class="review-actions"><button class="btn btn-sm btn-outline-success" data-review-reply="' + esc(r.id) + '">' +
       (r.owner_reply ? "Edit reply" : "Reply") + '</button><button class="btn btn-sm btn-outline-danger" data-review-report="' + esc(r.id) + '">Report</button></div>' +
       '<form class="review-reply-form" data-review-reply-form="' + esc(r.id) + '" hidden><label class="form-label" for="review-reply-' + esc(r.id) + '">Your response</label><textarea class="form-control" id="review-reply-' + esc(r.id) + '" name="owner_reply" maxlength="500" rows="3" required>' + esc(r.owner_reply || "") + '</textarea><div class="review-actions"><button class="btn btn-sm btn-success" type="submit">Save response</button><button class="btn btn-sm btn-outline-secondary" type="button" data-review-reply-cancel>Cancel</button></div></form>';
@@ -19,6 +20,7 @@
       (r.status === "REPORTED" ? "warning" : r.status === "HIDDEN" ? "danger" : "neutral") + '">' + esc(statusLabel(r.status)) + '</span></div><p class="review-comment">' +
       esc(r.comment) + '</p><div class="review-location"><span><i class="bi bi-building me-1"></i>' + esc(r.venue_name || ("Venue #" + r.venue_id)) +
       '</span><span><i class="bi bi-grid me-1"></i>' + esc(r.court_name || ("Court #" + r.court_id)) + '</span></div>' +
+      (r.venue_address ? '<div class="review-address"><i class="bi bi-geo-alt me-1"></i>' + esc(r.venue_address) + '</div>' : '<div class="review-address">Venue address unavailable</div>') +
       (r.owner_reply ? '<div class="review-owner-reply"><strong>Owner response</strong><p>' + esc(r.owner_reply) + '</p><small>' + esc(dateLabel(r.replied_at)) + '</small></div>' : "") +
       (r.report_reason ? '<div class="review-report-reason"><strong>Report reason:</strong> ' + esc(r.report_reason) + '</div>' : "") + actions + '</article>';
   }
@@ -50,12 +52,24 @@
     host.addEventListener("change", function (e) { if (e.target.matches("[data-review-filter]")) { filter = e.target.value; paint(); } });
     host.parentElement.addEventListener("click", function (e) {
       var retry=e.target.closest("[data-review-retry]"), reply=e.target.closest("[data-review-reply]"), cancel=e.target.closest("[data-review-reply-cancel]"),
-          report=e.target.closest("[data-review-report]"), moderate=e.target.closest("[data-review-moderate]");
+          report=e.target.closest("[data-review-report]"), moderate=e.target.closest("[data-review-moderate]"), remove=e.target.closest("[data-review-delete]");
       if (retry) load();
       else if (reply) { var form=host.querySelector('[data-review-reply-form="' + reply.dataset.reviewReply + '"]'); if (form) { form.hidden=!form.hidden; if (!form.hidden) form.querySelector("textarea").focus(); } }
       else if (cancel) { var f=cancel.closest("form"); if (f) f.hidden=true; }
       else if (report) { var reason=window.prompt("Why should this review be reported? (max 255 characters)"); if (reason && reason.trim() && reason.trim().length<=255) mutate("/api/v1/owner/reviews/"+encodeURIComponent(report.dataset.reviewReport)+"/report",{report_reason:reason.trim()}); }
       else if (moderate) { var target=moderate.dataset.reviewModerate; if (window.confirm((target==="HIDDEN"?"Hide":"Show")+" this review?")) mutate("/api/v1/admin/reviews/"+encodeURIComponent(moderate.dataset.reviewId)+"/moderate",{status:target},"PATCH"); }
+      else if (remove) {
+        var reviewId = remove.dataset.reviewDelete;
+        var item = reviews.find(function (row) { return String(row.id) === String(reviewId); });
+        var place = item ? [item.venue_name, item.venue_address, item.court_name].filter(Boolean).join(" — ") : ("Review #" + reviewId);
+        if (window.confirm("Permanently delete this review?\\n\\n" + place + "\\n\\nThis action cannot be undone.")) {
+          if (pending) return;
+          pending = true;
+          window.CourtApi.delete("/api/v1/admin/reviews/" + encodeURIComponent(reviewId)).then(load)
+            .catch(function (error) { window.alert(error.message || "Could not delete review."); })
+            .finally(function () { pending = false; });
+        }
+      }
     });
     host.addEventListener("submit", function (e) {
       var form=e.target.closest("[data-review-reply-form]"); if (!form) return; e.preventDefault();

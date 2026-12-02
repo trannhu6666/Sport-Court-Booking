@@ -688,6 +688,7 @@ def list_owner_reviews(
             "court_name": review.court.name,
             "venue_id": review.court.venue.id,
             "venue_name": review.court.venue.name,
+            "venue_address": review.court.venue.address,
             "customer_id": review.customer_id,
             "customer_name": review.customer_name,
             "rating": review.rating,

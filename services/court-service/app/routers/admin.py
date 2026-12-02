@@ -312,6 +312,7 @@ def admin_list_reviews(
             "court_name": review.court.name,
             "venue_id": review.court.venue.id,
             "venue_name": review.court.venue.name,
+            "venue_address": review.court.venue.address,
             "customer_id": review.customer_id,
             "customer_name": review.customer_name,
             "rating": review.rating,
@@ -346,6 +347,20 @@ def admin_moderate_review(
     db.commit()
     db.refresh(review)
     return review
+
+
+@router.delete("/reviews/{review_id}")
+def admin_delete_review(
+    review_id: int,
+    user: Dict[str, Any] = Depends(require_role("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    review = db.query(CourtReview).filter(CourtReview.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found")
+    db.delete(review)
+    db.commit()
+    return {"message": "Review deleted successfully", "review_id": review_id}
 
 
 @router.get("/sports", response_model=List[SportOut])

@@ -780,3 +780,5 @@ button, input, select { font: inherit; }
 .review-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
 .review-reply-form { margin-top:13px; padding-top:13px; border-top:1px solid var(--line); }
 @media (max-width:600px) { .review-page-heading { flex-direction:column; } .review-toolbar { align-items:flex-start; flex-direction:column; } .review-toolbar .form-select { width:100%; } }
+
+.review-address { margin-top:8px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }

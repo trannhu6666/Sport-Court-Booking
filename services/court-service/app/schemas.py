@@ -188,6 +188,7 @@ class ReviewManagementOut(BaseModel):
     court_name: str
     venue_id: int
     venue_name: str
+    venue_address: str
     customer_id: int
     customer_name: str
     rating: int
