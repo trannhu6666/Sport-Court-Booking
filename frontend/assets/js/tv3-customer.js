@@ -117,10 +117,6 @@
       booking.hold_session_status === "RELEASED" && !booking.paid_at;
   }
 
-  function isPrePaymentCheckout(booking) {
-    return booking.status === "PENDING_PAYMENT" && booking.hold_session_status === "ACTIVE";
-  }
-
   function isCheckoutBooking(booking) {
     return booking.status === "PENDING_PAYMENT" && booking.hold_session_status === "CHECKOUT";
   }
@@ -190,7 +186,7 @@
         </div>
 
         <div class="d-flex flex-wrap gap-2 align-items-center">
-          ${canContinuePayment ? '<a class="btn btn-sm btn-primary" href="booking-payment.html?booking_id=' + encodeURIComponent(booking.id) + '">' + (isPrePaymentCheckout(booking) ? "Continue checkout" : "Continue payment") + '</a>' : ""}
+          ${canContinuePayment ? '<a class="btn btn-sm btn-primary" href="booking-payment.html?booking_id=' + encodeURIComponent(booking.id) + '">' + "Continue payment" + '</a>' : ""}
 
           <a class="btn btn-sm btn-outline-secondary"
             href="booking-detail.html?id=${encodeURIComponent(booking.id)}">
@@ -650,32 +646,39 @@
     payButton.disabled = true;
 
     function startCheckoutHeartbeat(id) {
-      if (!id || !currentBooking || currentBooking.status !== "PENDING_PAYMENT" ||
-          !["ACTIVE", "CHECKOUT"].includes(currentBooking.hold_session_status)) return;
-      checkoutPresencePath = `/api/v1/bookings/${encodeURIComponent(id)}/checkout-tabs/${encodeURIComponent(checkoutTabId)}`;
+      if (!id) return;
+      const nextPath = `/api/v1/bookings/${encodeURIComponent(id)}/checkout-tabs/${encodeURIComponent(checkoutTabId)}`;
+      if (checkoutPresencePath === nextPath && checkoutHeartbeatTimer) return;
+      checkoutPresencePath = nextPath;
       const heartbeat = () => api.request("booking", checkoutPresencePath + "/heartbeat", { method: "POST" }).catch(() => {});
       heartbeat();
       if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
       checkoutHeartbeatTimer = setInterval(heartbeat, 15000);
     }
 
-    function leaveCheckoutTab() {
+    function stopCheckoutHeartbeat() {
       if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
       checkoutHeartbeatTimer = null;
-      if (checkoutPresencePath) {
-        api.request("booking", checkoutPresencePath + "/leave", { method: "POST", keepalive: true }).catch(() => {});
+      checkoutPresencePath = null;
+    }
+
+    function leaveCheckoutTab() {
+      const path = checkoutPresencePath;
+      stopCheckoutHeartbeat();
+      if (path) {
+        api.request("booking", path + "/leave", { method: "POST", keepalive: true }).catch(() => {});
       }
     }
 
     window.addEventListener("pagehide", () => leaveCheckoutTab());
     window.addEventListener("pageshow", (event) => {
-      if (!currentBooking) return;
-      if (event && event.persisted) {
+      if (event && event.persisted && bookingId) {
         loadBooking().catch((error) => api.showMessage(message, api.apiError(error), "warning"));
-      } else {
+      } else if (bookingId) {
         startCheckoutHeartbeat(bookingId);
       }
     });
+    if (bookingId) startCheckoutHeartbeat(bookingId);
 
     async function loadCheckoutCourtInfo(booking) {
       const venueId = Number(booking.venue_id);
@@ -816,7 +819,11 @@
       const courtInfo = await loadCheckoutCourtInfo(booking);
       currentBooking = booking;
       bookingStatus = booking.status;
-      startCheckoutHeartbeat(bookingId);
+      if (booking.status === "PENDING_PAYMENT" && api.timestamp(booking.hold_expires_at) > Date.now()) {
+        startCheckoutHeartbeat(bookingId);
+      } else {
+        stopCheckoutHeartbeat();
+      }
       api.text(document.querySelector("#booking-code"), booking.booking_code);
       api.text(document.querySelector("#court-name"), courtInfo.court);
       const venueName = document.querySelector("#venue-name");
@@ -847,8 +854,12 @@
       clearInterval(timer);
       if (booking.status !== "PENDING_PAYMENT") {
         if (countdown) countdown.textContent = booking.status === "RECONCILIATION_REQUIRED" ? "Contact administrator" :
-          booking.status === "CONFIRMATION_PENDING" ? "Awaiting confirmation" : "—";
-        if (booking.status === "EXPIRED") api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
+          booking.status === "CONFIRMATION_PENDING" ? "Awaiting confirmation" :
+          booking.status === "EXPIRED" ? "00:00 · Expired" : "—";
+        if (booking.status === "EXPIRED") {
+          if (retryVnpay) retryVnpay.hidden = true;
+          api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
+        }
         return;
       }
       if (!Number.isFinite(expiry)) {
@@ -862,6 +873,7 @@
           payButton.disabled = true;
           payButton.hidden = true;
           method.disabled = true;
+          if (retryVnpay) retryVnpay.hidden = true;
           clearInterval(timer);
           api.showMessage(message, "Your payment time has expired. Choose available times again to start a new booking.", "warning");
           loadBooking().catch((error) => api.showMessage(message, api.apiError(error), "warning"));

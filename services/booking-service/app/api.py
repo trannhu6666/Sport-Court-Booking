@@ -115,9 +115,9 @@ def _release_unattended_checkout(db: Session, booking: Booking, now: datetime, s
     if booking.payment_handoff_active or booking.payment_failed_at is not None:
         return False
     tabs = list(db.scalars(select(CheckoutTabPresence).where(CheckoutTabPresence.booking_id == booking.id)))
-    if not tabs:
-        return False
     stale_before = now - timedelta(seconds=stale_seconds)
+    if not tabs and booking.created_at > stale_before:
+        return False
     if any(tab.left_at is None and tab.last_seen_at > stale_before for tab in tabs):
         return False
     snapshot = court_gateway.release_session(
@@ -670,11 +670,18 @@ def checkout_tab_leave(booking_id: int, tab_id: str, principal: Principal = Depe
         CheckoutTabPresence.booking_id == booking.id,
         CheckoutTabPresence.tab_id == tab_id,
     ).with_for_update())
-    if tab is None:
-        return {"booking_id": booking.id, "released": False}
     now = utcnow()
-    tab.left_at = now
-    tab.last_seen_at = now
+    if tab is None:
+        tab = CheckoutTabPresence(
+            booking_id=booking.id,
+            tab_id=tab_id,
+            last_seen_at=now,
+            left_at=now,
+        )
+        db.add(tab)
+    else:
+        tab.left_at = now
+        tab.last_seen_at = now
     db.flush()
     released = _release_unattended_checkout(db, booking, now)
     if not released:
