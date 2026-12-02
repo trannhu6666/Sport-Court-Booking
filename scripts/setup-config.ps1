@@ -21,7 +21,8 @@ function Read-Value([string]$Label, [string]$Existing = '', [switch]$Required) {
   return $value
 }
 function Read-Secret([string]$Label, [string]$Existing = '') {
-  $secure = Read-Host "$Label (blank keeps current)" -AsSecureString
+  $hint = if ($Existing) { ' (blank keeps current)' } else { '' }
+  $secure = Read-Host "$Label$hint" -AsSecureString
   if ($secure.Length -eq 0) { return $Existing }
   $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
   try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
@@ -29,7 +30,7 @@ function Read-Secret([string]$Label, [string]$Existing = '') {
 }
 function Test-Url([string]$Label, [string]$Value, [string[]]$Schemes = @('https')) {
   $uri = $null
-  if (-not [Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri) -or $Schemes -notcontains $uri.Scheme) { throw "$Label must be a valid $($Schemes -join '/') URL; no changes were saved." }
+  if (-not [Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri) -or -not $uri.Host -or $Schemes -notcontains $uri.Scheme) { throw "$Label must be a valid $($Schemes -join '/') URL; no changes were saved." }
   return $Value
 }
 function Format-EnvValue([string]$Value) {
@@ -67,7 +68,7 @@ function Apply-Service([string]$Service) {
   }
   Push-Location $root
   try {
-    & docker compose up -d --no-deps --force-recreate $Service
+    & docker compose -f (Join-Path $root 'docker-compose.yml') --env-file $envPath up -d --no-deps --force-recreate $Service
     if ($LASTEXITCODE -eq 0) { Write-Host "$Service was recreated successfully." }
     else { Write-Host "Configuration was saved, but $Service recreation failed (exit $LASTEXITCODE)." -ForegroundColor Red; exit 1 }
   } finally { Pop-Location }
@@ -111,23 +112,25 @@ switch ($Option) {
   }
   'vnpay' {
     Write-Host 'VNPay Sandbox is optional. Use publicly reachable Gateway callback URLs for local testing; MOCK remains available.'
+    $tmn = Read-Value 'VNPay/TMN Code' $current['VNPAY_TMN_CODE'] -Required
+    $secret = Read-Secret 'VNPay Hash Secret' $current['VNPAY_HASH_SECRET']
+    if (-not $secret) { throw 'VNPay Hash Secret is required; no changes were saved.' }
     $payment = Read-Value 'Sandbox payment URL' $current['VNPAY_PAYMENT_URL'] -Required
     $return = Read-Value 'VNPay Return URL' $current['VNPAY_RETURN_URL'] -Required
     $ipn = Read-Value 'VNPay IPN URL' $current['VNPAY_IPN_URL'] -Required
     $frontend = Read-Value 'Frontend result URL' $current['VNPAY_FRONTEND_RETURN_URL'] -Required
     $changes = @{
-      VNPAY_TMN_CODE=(Read-Value 'VNPay/TMN Code' $current['VNPAY_TMN_CODE'] -Required)
-      VNPAY_HASH_SECRET=(Read-Secret 'VNPay Hash Secret' $current['VNPAY_HASH_SECRET'])
+      VNPAY_TMN_CODE=$tmn
+      VNPAY_HASH_SECRET=$secret
       VNPAY_PAYMENT_URL=(Test-Url 'Sandbox payment URL' $payment)
       VNPAY_RETURN_URL=(Test-Url 'VNPay Return URL' $return)
       VNPAY_IPN_URL=(Test-Url 'VNPay IPN URL' $ipn)
       VNPAY_FRONTEND_RETURN_URL=(Test-Url 'Frontend result URL' $frontend @('http','https'))
     }
-    if (-not $changes['VNPAY_HASH_SECRET']) { throw 'VNPay Hash Secret is required; no changes were saved.' }
     $service = 'payment-service'
   }
   'cloudinary' {
-    Write-Host 'Cloudinary API key must have upload/create permission.'
+    Write-Host 'Cloudinary API key must have upload/create permission. Credentials are stored only in the ignored root .env file.'
     $changes = @{
       CLOUDINARY_CLOUD_NAME=(Read-Value 'Cloud Name' $current['CLOUDINARY_CLOUD_NAME'] -Required)
       CLOUDINARY_API_KEY=(Read-Value 'API Key' $current['CLOUDINARY_API_KEY'] -Required)
