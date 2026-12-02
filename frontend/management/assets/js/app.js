@@ -96,6 +96,7 @@
   var calendarOpenIds = {};
   var ownerNav = [
     ["dashboard", "Dashboard", "bi-grid-1x2"],
+    ["reviews", "Reviews", "bi-star-half"],
     ["venues", "Venue & Court", "bi-buildings"],
     ["schedule", "Schedule", "bi-calendar3"],
     ["owner-bookings", "Bookings", "bi-journal-check"],
@@ -105,6 +106,7 @@
   ];
   var adminNav = [
     ["admin-dashboard", "Dashboard", "bi-grid-1x2"],
+    ["admin-reviews", "Reviews", "bi-star-half"],
     ["people", "Users & Owners", "bi-people"],
     ["admin-venues", "Venues & Courts", "bi-buildings"],
     ["admin-schedule", "Time Slots", "bi-calendar3"],
@@ -115,6 +117,8 @@
   ];
   var info = {
     dashboard: ["Owner dashboard", "Welcome back", "Your venues, courts, and daily operations."],
+    reviews: ["Customer feedback", "Reviews", "Read and respond to reviews for your venues."],
+    "admin-reviews": ["Platform moderation", "Reviews", "Review customer feedback across all venues and moderate reported content."],
     venues: ["Venue management", "Venue & Court", "Manage your sports venues, courts, and availability."],
     schedule: ["Court operations", "Facility Schedule", "Review your court availability for this week."],
     "owner-bookings": ["Owner operations", "Bookings Management", "Manage court reservations across your venues."],
@@ -2581,6 +2585,7 @@
     if (active === "admin-bookings") return bookingPage(active, true);
     if (active === "qr-checkin") return checkinPage(active, false);
     if (active === "checkins") return checkinPage(active, true);
+    if (active === "reviews" || active === "admin-reviews") return window.ManagementReviews.render(active);
     if (active === "revenue") return revenuePage();
     if (active === "admin-revenue") return adminRevenuePage();
     if (active === "people") return peoplePage();
@@ -3657,6 +3662,7 @@
     var content = pageFor(active);
     renderShell(content, admin, active);
     wireActions();
+    if (active === "reviews" || active === "admin-reviews") window.ManagementReviews.mount(active);
     if (active === "venues" || active === "admin-venues") applyRegistryFilters();
     var courtScreens = ["dashboard", "venues", "admin-venues", "schedule", "admin-schedule", "owner-bookings", "admin-bookings", "qr-checkin"];
     if (active === "qr-checkin" && dataMode === "demo" && !window.Html5Qrcode) {

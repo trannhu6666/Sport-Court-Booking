@@ -15,6 +15,7 @@ from app.schemas import (
     CourtUpdate,
     ReviewModerateIn,
     ReviewOut,
+    ReviewManagementOut,
     MediaOut,
     SportCreate,
     SportOut,
@@ -289,16 +290,42 @@ def admin_update_court_status(
     return serialize_court(court)
 
 
-@router.get("/reviews", response_model=List[ReviewOut])
+@router.get("/reviews", response_model=List[ReviewManagementOut])
 def admin_list_reviews(
     review_status: Optional[str] = Query(default=None, alias="status"),
     user: Dict[str, Any] = Depends(require_role("ADMIN")),
     db: Session = Depends(get_db),
 ):
-    query = db.query(CourtReview)
+    query = (
+        db.query(CourtReview)
+        .join(Court, Court.id == CourtReview.court_id)
+        .join(Venue, Venue.id == Court.venue_id)
+        .options(joinedload(CourtReview.court).joinedload(Court.venue))
+    )
     if review_status:
         query = query.filter(CourtReview.status == review_status.upper())
-    return query.order_by(CourtReview.created_at.desc()).all()
+    reviews = query.order_by(CourtReview.created_at.desc(), CourtReview.id.desc()).all()
+    return [
+        {
+            "id": review.id,
+            "court_id": review.court_id,
+            "court_name": review.court.name,
+            "venue_id": review.court.venue.id,
+            "venue_name": review.court.venue.name,
+            "venue_address": review.court.venue.address,
+            "customer_id": review.customer_id,
+            "customer_name": review.customer_name,
+            "rating": review.rating,
+            "comment": review.comment,
+            "owner_reply": review.owner_reply,
+            "replied_at": review.replied_at,
+            "status": review.status,
+            "report_reason": review.report_reason,
+            "created_at": review.created_at,
+            "updated_at": review.updated_at,
+        }
+        for review in reviews
+    ]
 
 
 @router.patch("/reviews/{review_id}/moderate", response_model=ReviewOut)
@@ -320,6 +347,20 @@ def admin_moderate_review(
     db.commit()
     db.refresh(review)
     return review
+
+
+@router.delete("/reviews/{review_id}")
+def admin_delete_review(
+    review_id: int,
+    user: Dict[str, Any] = Depends(require_role("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    review = db.query(CourtReview).filter(CourtReview.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found")
+    db.delete(review)
+    db.commit()
+    return {"message": "Review deleted successfully", "review_id": review_id}
 
 
 @router.get("/sports", response_model=List[SportOut])
