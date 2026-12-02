@@ -177,21 +177,37 @@ def simulate_payment(payment_id: int, payload: PaymentSimulate, idempotency_key:
     db.add(attempt)
     if payload.result == "FAILED":
         payment.status = "FAILED"
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
+        if notification is None:
+            notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
+            db.add(notification)
+        else:
+            notification.status = "PENDING"
+            notification.last_error = None
         try:
             db.commit()
+            db.refresh(payment)
+            db.refresh(notification)
         except IntegrityError as exc:
             db.rollback()
             repeated = db.scalar(select(PaymentAttempt).where(PaymentAttempt.idempotency_key == idempotency_key))
             if repeated and repeated.payment_id == payment_id and repeated.result == payload.result and repeated.failure_reason == payload.failure_reason:
-                return {"payment": _get_payment_or_404(db, payment_id), "attempt_no": repeated.attempt_no}
+                notice = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+                return {"payment": _get_payment_or_404(db, payment_id), "attempt_no": repeated.attempt_no, "notification_status": notice.status if notice else None}
             raise HTTPException(409, "Payment attempt conflicts with another request") from exc
-        db.refresh(payment)
-        return {"payment": payment, "attempt_no": attempt_no}
+        _notify_booking(payment, notification, db)
+        db.refresh(notification)
+        return {"payment": payment, "attempt_no": attempt_no, "notification_status": notification.status}
     now = utcnow()
     payment.status = "SUCCESS"
     payment.paid_at = now
-    notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
-    db.add(notification)
+    notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
+    if notification is None:
+        notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
+        db.add(notification)
+    else:
+        notification.status = "PENDING"
+        notification.last_error = None
     try:
         db.commit()
         db.refresh(payment)
@@ -468,8 +484,8 @@ def owner_payment_by_booking(booking_id: int, principal: Principal = Depends(cur
 @router.post("/internal/payments/{payment_id}/notify-booking", dependencies=[Depends(require_internal)], tags=["internal"])
 def retry_booking_notification(payment_id: int, db: Session = Depends(get_db)):
     payment = db.get(Payment, payment_id)
-    if payment is None or payment.status != "SUCCESS":
-        raise HTTPException(404, "Successful payment not found")
+    if payment is None or payment.status not in {"SUCCESS", "FAILED"}:
+        raise HTTPException(404, "Final payment not found")
     notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
     if not notification:
         raise HTTPException(409, "Payment notification outbox record is missing")

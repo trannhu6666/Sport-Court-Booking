@@ -52,6 +52,44 @@ def test_failed_payment_can_retry_and_duplicate_attempt_is_idempotent(client):
     assert api.post(f"/api/v1/payments/{payment_id}/simulate", headers={"Idempotency-Key":"try-3"}, json={"result":"SUCCESS"}).status_code == 409
 
 
+
+
+def test_failed_mock_payment_notifies_booking_service_and_can_retry(client, monkeypatch):
+    import app.api
+
+    api, _, factory, _ = client
+    payment_id = initiate(client).json()["payment"]["id"]
+    calls = []
+
+    def notify(*args, **kwargs):
+        calls.append(kwargs.get("json"))
+        return httpx.Response(
+            200,
+            json={"status": "PENDING_PAYMENT", "payment_failed": True},
+            request=httpx.Request("POST", "http://booking"),
+        )
+
+    monkeypatch.setattr(app.api, "get_settings", lambda: SimpleNamespace(booking_service_url="http://booking", internal_service_token="internal"))
+    monkeypatch.setattr(app.api.httpx, "post", notify)
+
+    failed = api.post(
+        f"/api/v1/payments/{payment_id}/simulate",
+        headers={"Idempotency-Key": "mock-failure-notify"},
+        json={"result": "FAILED", "failure_reason": "declined"},
+    )
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["notification_status"] == "SENT"
+    assert calls == [{"payment_id": payment_id, "status": "FAILED", "paid_at": None}]
+
+    with factory() as db:
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment_id))
+        assert notification.status == "SENT"
+
+    retry = api.post(f"/internal/payments/{payment_id}/notify-booking")
+    assert retry.status_code == 200
+    assert retry.json()["notification_status"] == "SENT"
+    assert len(calls) == 1
+
 def test_success_persists_before_booking_unavailable_and_is_retryable(client, monkeypatch):
     import app.api
     api, _, factory, _ = client

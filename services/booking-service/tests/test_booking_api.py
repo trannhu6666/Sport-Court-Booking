@@ -248,6 +248,77 @@ def test_release_one_slot_preserves_other_slot_and_release_all_ends_booking(clie
         assert saved.total_amount == 0  # no selected slots remain in this abandoned selection
 
 
+
+
+def test_checkout_leave_releases_unhanded_booking(client):
+    api, court, factory = client
+    created = api.post("/api/v1/bookings", json={"slot_ids": [115, 116]}).json()
+
+    response = api.post(f"/api/v1/bookings/{created['id']}/checkout/leave")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["released"] is True
+    assert response.json()["status"] == "EXPIRED"
+    snapshot = court.sessions[created["hold_session_id"]]
+    assert snapshot["status"] == "RELEASED"
+    assert snapshot["held_slot_ids"] == []
+    with factory() as db:
+        saved = db.get(Booking, created["id"])
+        assert saved.status == "EXPIRED"
+        assert saved.payment_handoff_active is False
+
+
+def test_checkout_leave_does_not_release_during_vnpay_handoff(client):
+    api, court, factory = client
+    created = api.post("/api/v1/bookings", json={"slot_ids": [117]}).json()
+    with factory() as db:
+        saved = db.get(Booking, created["id"])
+        saved.payment_handoff_active = True
+        db.commit()
+
+    response = api.post(f"/api/v1/bookings/{created['id']}/checkout/leave")
+
+    assert response.status_code == 200
+    assert response.json()["released"] is False
+    assert court.sessions[created["hold_session_id"]]["status"] == "ACTIVE"
+    with factory() as db:
+        assert db.get(Booking, created["id"]).status == "PENDING_PAYMENT"
+
+
+def test_checkout_leave_preserves_failed_payment_for_retry(client):
+    api, court, factory = client
+    created = api.post("/api/v1/bookings", json={"slot_ids": [118]}).json()
+    with factory() as db:
+        saved = db.get(Booking, created["id"])
+        saved.payment_failed_at = datetime.utcnow()
+        db.commit()
+
+    response = api.post(f"/api/v1/bookings/{created['id']}/checkout/leave")
+
+    assert response.status_code == 200
+    assert response.json()["released"] is False
+    assert court.sessions[created["hold_session_id"]]["status"] == "ACTIVE"
+    with factory() as db:
+        assert db.get(Booking, created["id"]).payment_failed_at is not None
+
+
+def test_checkout_cleanup_waits_for_hold_expiration(client):
+    from app.api import process_abandoned_checkouts, utcnow
+
+    api, court, factory = client
+    created = api.post("/api/v1/bookings", json={"slot_ids": [119]}).json()
+    with factory() as db:
+        assert process_abandoned_checkouts(db, now=utcnow()) == 0
+    assert court.sessions[created["hold_session_id"]]["status"] == "ACTIVE"
+    with factory() as db:
+        saved = db.get(Booking, created["id"])
+        saved.hold_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.commit()
+    with factory() as db:
+        assert process_abandoned_checkouts(db, now=datetime.utcnow() + timedelta(seconds=1)) == 1
+    assert court.sessions[created["hold_session_id"]]["status"] == "RELEASED"
+
+
 def test_checkout_claim_locks_selection_and_payment_confirmation_covers_all_slots(client):
     api, court, _ = client
     created = api.post("/api/v1/bookings", json={"slot_ids": [111, 112]}).json()

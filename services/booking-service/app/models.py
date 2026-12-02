@@ -70,17 +70,6 @@ class BookingSlot(Base):
     booking: Mapped[Booking] = relationship(back_populates="slots")
 
 
-class CheckoutTabPresence(Base):
-    __tablename__ = "checkout_tab_presence"
-    __table_args__ = (UniqueConstraint("booking_id", "tab_id", name="uq_checkout_tab_booking_tab"),)
-
-    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
-    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=False, index=True)
-    tab_id: Mapped[str] = mapped_column(String(80), nullable=False)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    left_at: Mapped[datetime | None] = mapped_column(DateTime)
-
-
 class BookingQRToken(Base):
     __tablename__ = "booking_qr_tokens"
 

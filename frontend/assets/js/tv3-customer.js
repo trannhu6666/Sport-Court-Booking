@@ -639,45 +639,24 @@
     let paymentStartInFlight = false;
     let vnpayRetryInFlight = false;
     let bookingDisplayReady = false;
-    let checkoutHeartbeatTimer = null;
-    let checkoutTabId = api.idempotencyKey();
-    let checkoutPresencePath = null;
     payButton.disabled = true;
 
-    function startCheckoutHeartbeat(id) {
-      if (!id) return;
-      const nextPath = `/api/v1/bookings/${encodeURIComponent(id)}/checkout-tabs/${encodeURIComponent(checkoutTabId)}`;
-      if (checkoutPresencePath === nextPath && checkoutHeartbeatTimer) return;
-      checkoutPresencePath = nextPath;
-      const heartbeat = () => api.request("booking", checkoutPresencePath + "/heartbeat", { method: "POST" }).catch(() => {});
-      heartbeat();
-      if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
-      checkoutHeartbeatTimer = setInterval(heartbeat, 15000);
+    function leaveCheckout() {
+      if (!bookingId) return;
+      api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}/checkout/leave`, {
+        method: "POST",
+        keepalive: true
+      }).catch(() => {});
     }
 
-    function stopCheckoutHeartbeat() {
-      if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
-      checkoutHeartbeatTimer = null;
-      checkoutPresencePath = null;
-    }
-
-    function leaveCheckoutTab() {
-      const path = checkoutPresencePath;
-      stopCheckoutHeartbeat();
-      if (path) {
-        api.request("booking", path + "/leave", { method: "POST", keepalive: true }).catch(() => {});
-      }
-    }
-
-    window.addEventListener("pagehide", () => leaveCheckoutTab());
+    // pagehide is best-effort. The Booking Service HOLD-expiry worker is the fallback.
+    // payment_handoff_active protects this request when pagehide is caused by VNPay redirect.
+    window.addEventListener("pagehide", leaveCheckout);
     window.addEventListener("pageshow", (event) => {
       if (event && event.persisted && bookingId) {
         loadBooking().catch((error) => api.showMessage(message, api.apiError(error), "warning"));
-      } else if (bookingId) {
-        startCheckoutHeartbeat(bookingId);
       }
     });
-    if (bookingId) startCheckoutHeartbeat(bookingId);
 
     async function loadCheckoutCourtInfo(booking) {
       const venueId = Number(booking.venue_id);
@@ -798,11 +777,6 @@
       const courtInfo = await loadCheckoutCourtInfo(booking);
       currentBooking = booking;
       bookingStatus = booking.status;
-      if (booking.status === "PENDING_PAYMENT" && api.timestamp(booking.hold_expires_at) > Date.now()) {
-        startCheckoutHeartbeat(bookingId);
-      } else {
-        stopCheckoutHeartbeat();
-      }
       api.text(document.querySelector("#booking-code"), booking.booking_code);
       api.text(document.querySelector("#court-name"), courtInfo.court);
       const venueName = document.querySelector("#venue-name");

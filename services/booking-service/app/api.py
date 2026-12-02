@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.config import get_settings
 from app.integrations import AuthGateway, CourtGateway, PaymentGateway, VenueOwnershipGateway
-from app.models import Booking, BookingQRToken, BookingSlot, CheckoutTabPresence, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
+from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
 from app.notifications import send_confirmation_email
 from app.schemas import BookingCancelResult, BookingCreate, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerBookingIssueCreate, OwnerBookingIssueRead, OwnerOverdueBookingRead, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
 from app.security import Principal, current_principal, require_internal
@@ -105,28 +105,26 @@ def _sync_session_snapshot(db: Session, booking: Booking, snapshot: dict) -> Non
         booking.total_amount = 0
 
 
-def _release_unattended_checkout(db: Session, booking: Booking, now: datetime, stale_seconds: int = 45) -> bool:
+def _release_checkout_on_leave(db: Session, booking: Booking, now: datetime) -> bool:
+    """Release a customer's unpaid HOLD after an authenticated checkout-exit signal."""
     if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id:
         return False
-    # The absolute ten-minute expiry wins even while VNPay is processing or after a failed attempt.
+    # Expiry is authoritative, even if VNPay handoff or a failed attempt is still recorded.
     if booking.hold_expires_at <= now:
         _expire_if_needed(booking, db)
         return False
+    # A redirect to VNPay and a failed attempt that can be retried from My Bookings
+    # must not be mistaken for abandoning checkout.
     if booking.payment_handoff_active or booking.payment_failed_at is not None:
         return False
-    tabs = list(db.scalars(select(CheckoutTabPresence).where(CheckoutTabPresence.booking_id == booking.id)))
-    stale_before = now - timedelta(seconds=stale_seconds)
-    if not tabs and booking.created_at > stale_before:
-        return False
-    if any(tab.left_at is None and tab.last_seen_at > stale_before for tab in tabs):
-        return False
+    owner_id = _hold_owner_id(booking)
     snapshot = court_gateway.release_session(
-        booking.hold_session_id, _hold_owner_id(booking),
-        f"booking:{booking.booking_code}:checkout-unattended-release",
+        booking.hold_session_id, owner_id,
+        f"booking:{booking.booking_code}:checkout-leave-release",
     )
-    snapshot = _require_current_session(booking.hold_session_id, _hold_owner_id(booking))
+    snapshot = _require_current_session(booking.hold_session_id, owner_id)
     if snapshot["status"] not in {"RELEASED", "EXPIRED"} or snapshot["held_slot_ids"]:
-        raise HTTPException(503, "Court has not released the unattended Checkout HOLD session")
+        raise HTTPException(503, "Court has not released the checkout HOLD session")
     _sync_session_snapshot(db, booking, snapshot)
     booking.status = "EXPIRED"
     booking.payment_handoff_active = False
@@ -135,21 +133,25 @@ def _release_unattended_checkout(db: Session, booking: Booking, now: datetime, s
 
 
 def process_abandoned_checkouts(db: Session, now: datetime | None = None) -> int:
+    """Fallback worker: expire HOLD sessions only at their absolute expiry time."""
     observed_at = now or utcnow()
     candidates = list(db.scalars(select(Booking).where(
         Booking.status == "PENDING_PAYMENT",
         Booking.hold_session_status.in_(("ACTIVE", "CHECKOUT")),
+        Booking.hold_expires_at <= observed_at,
     ).order_by(Booking.id.asc())))
-    released = 0
+    expired = 0
     for candidate in candidates:
         try:
             booking = db.scalar(select(Booking).where(Booking.id == candidate.id).with_for_update())
-            if booking and _release_unattended_checkout(db, booking, observed_at):
-                released += 1
+            if booking and booking.status == "PENDING_PAYMENT" and booking.hold_expires_at <= observed_at:
+                _expire_if_needed(booking, db)
+                if booking.status == "EXPIRED":
+                    expired += 1
         except Exception:
             db.rollback()
-            logger.exception("Unattended Checkout release failed (booking_id=%s)", candidate.id)
-    return released
+            logger.exception("Expired Checkout HOLD cleanup failed (booking_id=%s)", candidate.id)
+    return expired
 
 
 def _idempotency_key(value: str | None, operation: str) -> str:
@@ -608,55 +610,23 @@ def claim_booking_checkout(
 
 
 
-@router.post("/api/v1/bookings/{booking_id}/checkout-tabs/{tab_id}/heartbeat", tags=["checkout"])
-def checkout_tab_heartbeat(booking_id: int, tab_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    if not tab_id or len(tab_id) > 80 or not all(ch.isalnum() or ch in "-_" for ch in tab_id):
-        raise HTTPException(422, "Invalid Checkout tab identifier")
-    booking = _customer_booking(db, booking_id, principal)
-    if booking.status != "PENDING_PAYMENT" or booking.hold_expires_at <= utcnow():
-        _expire_if_needed(booking, db)
-        raise HTTPException(409, "Checkout is no longer active")
-    if booking.hold_session_status not in {"ACTIVE", "CHECKOUT"}:
-        raise HTTPException(409, "Checkout HOLD session is no longer active")
+@router.post("/api/v1/bookings/{booking_id}/checkout/leave", tags=["checkout"])
+def leave_booking_checkout(
+    booking_id: int,
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
+    # Verify ownership first, then lock the row so a concurrent VNPay handoff
+    # cannot race with this release request.
+    _customer_booking(db, booking_id, principal)
+    booking = db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update())
+    if booking is None:
+        raise HTTPException(404, "Booking not found")
     now = utcnow()
-    tab = db.scalar(select(CheckoutTabPresence).where(
-        CheckoutTabPresence.booking_id == booking.id,
-        CheckoutTabPresence.tab_id == tab_id,
-    ).with_for_update())
-    if tab is None:
-        tab = CheckoutTabPresence(booking_id=booking.id, tab_id=tab_id, last_seen_at=now)
-        db.add(tab)
-    else:
-        tab.last_seen_at = now
-        tab.left_at = None
-    db.commit()
-    return {"booking_id": booking.id, "tab_id": tab_id, "last_seen_at": now}
-
-
-@router.post("/api/v1/bookings/{booking_id}/checkout-tabs/{tab_id}/leave", tags=["checkout"])
-def checkout_tab_leave(booking_id: int, tab_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
-    booking = _customer_booking(db, booking_id, principal)
-    tab = db.scalar(select(CheckoutTabPresence).where(
-        CheckoutTabPresence.booking_id == booking.id,
-        CheckoutTabPresence.tab_id == tab_id,
-    ).with_for_update())
-    now = utcnow()
-    if tab is None:
-        tab = CheckoutTabPresence(
-            booking_id=booking.id,
-            tab_id=tab_id,
-            last_seen_at=now,
-            left_at=now,
-        )
-        db.add(tab)
-    else:
-        tab.left_at = now
-        tab.last_seen_at = now
-    db.flush()
-    released = _release_unattended_checkout(db, booking, now)
+    released = _release_checkout_on_leave(db, booking, now)
     if not released:
         db.commit()
-    return {"booking_id": booking.id, "released": released}
+    return {"booking_id": booking.id, "released": released, "status": booking.status}
 
 
 @router.post("/internal/bookings/{booking_id}/payment-handoff", dependencies=[Depends(require_internal)], tags=["internal"])
