@@ -108,3 +108,17 @@ WHERE v.status = 'ACTIVE'
         AND existing.start_time < ADDTIME(t.start_time, '01:00:00')
         AND existing.end_time > t.start_time
   );
+
+
+-- Historical slots reserved for completed demo bookings and review eligibility.
+-- Kept outside the rolling future schedule; safe to re-run.
+INSERT INTO time_slots (court_id, slot_date, start_time, end_time, status, version)
+SELECT c.id, '2026-11-15', '09:00:00', '10:00:00', 'BOOKED', 1
+FROM venues v JOIN courts c ON c.venue_id=v.id
+WHERE ((v.name='Saigon Sports Arena' AND c.name IN ('Badminton Court 1','Badminton Court 2','Pickleball Court 1'))
+    OR (v.name='Greenfield Sports Complex' AND c.name='Football Pitch 5v5'))
+AND NOT EXISTS (
+    SELECT 1 FROM time_slots existing
+    WHERE existing.court_id=c.id AND existing.slot_date='2026-11-15'
+      AND existing.start_time='09:00:00' AND existing.end_time='10:00:00'
+);

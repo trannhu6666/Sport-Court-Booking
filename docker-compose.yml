@@ -98,12 +98,18 @@ services:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the repository .env}
       AUTH_DB_NAME: ${AUTH_DB_NAME}
       COURT_DB_NAME: ${COURT_DB_NAME}
+      BOOKING_DB_NAME: ${BOOKING_DB_NAME}
+      PAYMENT_DB_NAME: ${PAYMENT_DB_NAME}
     volumes:
       - ./database:/database:ro
     depends_on:
       auth-db:
         condition: service_healthy
       court-db:
+        condition: service_healthy
+      booking-db:
+        condition: service_healthy
+      payment-db:
         condition: service_healthy
       db-migrations:
         condition: service_completed_successfully
