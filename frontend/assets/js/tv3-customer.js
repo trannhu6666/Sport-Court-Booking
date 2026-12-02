@@ -927,8 +927,10 @@
       }
       if (payment.status === "FAILED") vnpayAttemptKey = null;
       if (retryVnpay) {
-        retryVnpay.hidden = payment.method !== "VNPAY" || payment.status !== "FAILED" || bookingStatus !== "PENDING_PAYMENT";
-        retryVnpay.textContent = "Retry VNPay Sandbox payment";
+        const canResumeVnpay = payment.method === "VNPAY" && payment.status === "PENDING" && bookingStatus === "PENDING_PAYMENT";
+        const canRetryVnpay = payment.method === "VNPAY" && payment.status === "FAILED" && bookingStatus === "PENDING_PAYMENT";
+        retryVnpay.hidden = !canResumeVnpay && !canRetryVnpay;
+        retryVnpay.textContent = canResumeVnpay ? "Continue VNPay payment" : "Retry VNPay Sandbox payment";
       }
     }
 
