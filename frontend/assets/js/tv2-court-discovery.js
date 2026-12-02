@@ -49,7 +49,11 @@
 
   function draftCourtUrl(booking) {
     var heldSlot = (booking.slots || []).find(function (slot) { return slot.status === "HELD"; });
-    var target = new URL("court-detail.html", window.location.href);
+    var pathname = window.location.pathname;
+    var customerBase = pathname.indexOf("/customer/") >= 0
+      ? pathname.slice(0, pathname.lastIndexOf("/") + 1)
+      : pathname.slice(0, pathname.lastIndexOf("/") + 1) + "customer/";
+    var target = new URL(customerBase + "court-detail.html", window.location.origin);
     target.searchParams.set("venue_id", String(booking.venue_id));
     target.searchParams.set("court_id", String(booking.court_id));
     if (heldSlot && heldSlot.slot_date) target.searchParams.set("date", String(heldSlot.slot_date));
