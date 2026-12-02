@@ -9,7 +9,7 @@
 <body class="cb-app" data-page="customer-payment">
   <header class="cb-site-nav sticky-top" aria-label="Customer site navigation"></header>
   <main class="cb-page cb-customer-subpage">
-    <div class="cb-checkout-back-row mb-3 d-flex flex-wrap gap-2"><button id="checkout-back" class="btn btn-sm btn-outline-secondary" type="button" hidden><i class="bi bi-arrow-left me-2"></i>Back to court times</button><button id="checkout-discard" class="btn btn-sm btn-outline-danger" type="button" hidden>Discard draft</button></div>
+    <div class="cb-checkout-back-row mb-3 d-flex flex-wrap gap-2"><button id="checkout-back" class="btn btn-sm btn-outline-secondary" type="button" hidden><i class="bi bi-arrow-left me-2"></i>Back to court times</button><button id="checkout-cancel" class="btn btn-sm btn-outline-danger" type="button" hidden>Cancel checkout</button></div>
     <div class="cb-page-heading mb-4"><div><div class="cb-eyebrow">Secure checkout</div><h1 class="cb-page-title">Booking and payment</h1><p class="cb-subtitle">Review your selected times and complete payment.</p></div></div>
     <div id="page-message" class="mb-3" hidden aria-live="polite"></div>
     <div class="alert alert-warning mb-3" role="alert">
@@ -20,13 +20,16 @@
     </div>
     <div id="checkout-loading" class="cb-card cb-empty mb-3" role="status" hidden><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><span id="checkout-loading-text">Loading booking information…</span></div>
     <button id="retry-checkout" class="btn btn-outline-secondary mb-3" type="button" hidden><i class="bi bi-arrow-clockwise me-2"></i>Retry loading</button>
-    <form id="slot-form" class="cb-card cb-selected-slot mb-3" hidden><div class="flex-grow-1"><div class="cb-eyebrow">Selected court times</div><div id="selected-slot-review" class="fw-semibold"></div><small class="text-secondary">Review your times before continuing.</small></div><button class="btn btn-primary cb-btn-primary" type="submit">Create booking</button></form>
         <div class="row g-4 align-items-start">
       <div class="col-lg-7">
         <section id="booking-summary" class="cb-card cb-checkout-card p-3 p-md-4" hidden aria-labelledby="court-name">
           <div class="d-flex justify-content-between gap-3 align-items-start"><div><div class="cb-eyebrow">Your reservation</div><h2 id="court-name" class="h4 mt-2 mb-1"></h2><div id="venue-name" class="text-secondary"></div></div><span id="booking-state" class="cb-status align-self-start"></span></div>
           <hr class="cb-divider my-4">
           <div class="cb-checkout-facts"><div><span>Booking reference</span><strong id="booking-code" class="cb-mono"></strong></div><div><span>Selected times</span><strong id="booking-time"></strong></div><div><span>Hold expires</span><strong id="hold-expiry"></strong></div></div>
+          <div class="alert alert-warning d-flex justify-content-between align-items-center gap-3 mt-3 mb-0" role="status">
+            <span><strong>Payment time remaining</strong><small class="d-block">The 10-minute limit starts when Checkout is created.</small></span>
+            <strong id="hold-countdown" class="fs-3 font-monospace" aria-live="off">--:--</strong>
+          </div>
           <div class="mt-4"><h3 class="h6">Booked time slots</h3><div id="checkout-slot-list" class="d-grid gap-2" aria-live="polite"></div></div>
         </section>
       </div>
