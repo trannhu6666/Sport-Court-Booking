@@ -445,12 +445,6 @@
       selectedSlots.clear();
       dateInput.disabled = false;
       renderSelection();
-          return;
-        }
-      } else {
-        dateInput.disabled = false;
-      }
-      renderSelection();
 
       document.querySelector("[data-selected-court-name]").textContent =
         selectedCourt.name;
