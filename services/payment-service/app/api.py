@@ -247,14 +247,18 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
                 "payment_url": _vnpay_url(payment, previous, request), "status": previous.result}
     if payment.status == "SUCCESS":
         raise HTTPException(409, "Successful payment cannot be retried")
-    pending_attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.payment_id == payment.id, PaymentAttempt.result == "PENDING").with_for_update())
-    if pending_attempt:
-        raise HTTPException(409, "A VNPay attempt is already awaiting gateway confirmation")
     context = booking_gateway.payment_context(payment.booking_id)
     if context.get("status") != "PENDING_PAYMENT" or int(context.get("customer_id", -1)) != principal.user_id:
         raise HTTPException(409, "Booking is no longer eligible for payment")
     if context.get("total_amount") != payment.amount:
         raise HTTPException(409, "Booking amount changed after payment initiation")
+    pending_attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.payment_id == payment.id, PaymentAttempt.result == "PENDING").order_by(PaymentAttempt.attempt_no.desc()).with_for_update())
+    if pending_attempt:
+        # Reuse the outstanding transaction after the customer closes the VNPay tab.
+        booking_gateway.set_payment_handoff(payment.booking_id, True)
+        return {"payment_id": payment.id, "attempt_no": pending_attempt.attempt_no,
+                "txn_ref": pending_attempt.gateway_txn_ref,
+                "payment_url": _vnpay_url(payment, pending_attempt, request), "status": pending_attempt.result}
     amount_to_vnp(payment.amount)
     latest_no = db.scalar(select(PaymentAttempt.attempt_no).where(PaymentAttempt.payment_id == payment.id).order_by(PaymentAttempt.attempt_no.desc()).limit(1)) or 0
     attempt_no = latest_no + 1
