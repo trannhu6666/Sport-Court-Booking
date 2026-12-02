@@ -7,20 +7,17 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models import Court, HoldSessionSlot, TimeSlot, Venue
 from app.schemas import (
-    HoldSessionAddSlots,
     HoldSessionConfirm,
     HoldSessionCreate,
     HoldSessionOwner,
     HoldSessionRead,
-    HoldSessionReplaceSlot,
-    HoldSessionReplaceSelection,
     SlotHoldRequest,
     SlotInternalResponse,
     VenueOwnerResponse,
     VenueOwnershipResponse,
 )
 from app.security import verify_internal_token
-from app.hold_sessions import add_slots, cancel_confirmed_session, claim_session, confirm_session, create_session, get_session, release_session, release_slot, replace_slot, replace_selection
+from app.hold_sessions import cancel_confirmed_session, claim_session, confirm_session, create_session, get_session, release_session
 
 router = APIRouter(
     prefix="/internal/api/v1",
@@ -281,39 +278,6 @@ def internal_create_hold_session(
     )
 
 
-@router.post("/hold-sessions/{session_id}/slots", response_model=HoldSessionRead)
-def internal_add_hold_session_slots(
-    session_id: str,
-    payload: HoldSessionAddSlots,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    return add_slots(db, session_id, payload.customer_id, payload.slot_ids, idempotency_key)
-
-
-@router.post("/hold-sessions/{session_id}/slots/{slot_id}/replace", response_model=HoldSessionRead)
-def internal_replace_hold_session_slot(
-    session_id: str,
-    slot_id: int,
-    payload: HoldSessionReplaceSlot,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    return replace_slot(
-        db, session_id, slot_id, payload.new_slot_id, payload.customer_id, idempotency_key
-    )
-
-
-@router.put("/hold-sessions/{session_id}/slots/selection", response_model=HoldSessionRead)
-def internal_replace_hold_session_selection(
-    session_id: str,
-    payload: HoldSessionReplaceSelection,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    return replace_selection(db, session_id, payload.customer_id, payload.slot_ids, idempotency_key)
-
-
 @router.get("/hold-sessions/{session_id}", response_model=HoldSessionRead)
 def internal_get_hold_session(
     session_id: str,
@@ -321,17 +285,6 @@ def internal_get_hold_session(
     db: Session = Depends(get_db),
 ):
     return get_session(db, session_id, customer_id)
-
-
-@router.post("/hold-sessions/{session_id}/slots/{slot_id}/release", response_model=HoldSessionRead)
-def internal_release_hold_session_slot(
-    session_id: str,
-    slot_id: int,
-    payload: HoldSessionOwner,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
-    db: Session = Depends(get_db),
-):
-    return release_slot(db, session_id, slot_id, payload.customer_id, idempotency_key)
 
 
 @router.post("/hold-sessions/{session_id}/release", response_model=HoldSessionRead)
