@@ -84,13 +84,13 @@ def _notify_booking(payment: Payment, notification: PaymentNotification, db: Ses
         booking_status = booking_result.get("status")
         if not isinstance(booking_status, str):
             raise ValueError("Booking Service response is missing a string status")
-        if booking_status not in {"CONFIRMATION_PENDING", "CONFIRMED", "CHECKED_IN", "CANCELLED", "EXPIRED"}:
+        if booking_status not in {"CONFIRMATION_PENDING", "CONFIRMED", "CHECKED_IN", "CANCELLED", "EXPIRED", "PENDING_PAYMENT", "RECONCILIATION_REQUIRED"}:
             raise ValueError("Booking Service returned an unsupported status")
 
         if booking_status == "CONFIRMATION_PENDING":
             notification.status = "PENDING"
             notification.last_error = "Court confirmation is still pending"
-        elif booking_status in {"CONFIRMED", "CHECKED_IN"}:
+        elif booking_status in {"CONFIRMED", "CHECKED_IN", "RECONCILIATION_REQUIRED", "PENDING_PAYMENT"}:
             notification.status = "SENT"
             notification.last_error = None
         elif booking_status in {"CANCELLED", "EXPIRED"}:
@@ -226,6 +226,7 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
     if previous:
         if previous.payment_id != payment.id or not previous.gateway_txn_ref:
             raise HTTPException(409, "Idempotency key was already used for a different request")
+        booking_gateway.set_payment_handoff(payment.booking_id, True)
         return {"payment_id": payment.id, "attempt_no": previous.attempt_no, "txn_ref": previous.gateway_txn_ref,
                 "payment_url": _vnpay_url(payment, previous, request), "status": previous.result}
     if payment.status == "SUCCESS":
@@ -258,6 +259,7 @@ def create_vnpay_url(payment_id: int, request: Request, idempotency_key: str = H
             return {"payment_id": current.id, "attempt_no": previous.attempt_no, "txn_ref": previous.gateway_txn_ref,
                     "payment_url": _vnpay_url(current, previous, request), "status": previous.result}
         raise HTTPException(409, "VNPay attempt conflicts with another request") from exc
+    booking_gateway.set_payment_handoff(payment.booking_id, True)
     return {"payment_id": payment.id, "attempt_no": attempt.attempt_no, "txn_ref": txn_ref,
             "payment_url": _vnpay_url(payment, attempt, request), "status": attempt.result}
 
@@ -352,6 +354,11 @@ def vnpay_ipn(request: Request, db: Session = Depends(get_db)):
         attempt.result = "FAILED"
         attempt.failure_reason = f"VNPay response={response_code}, status={transaction_status}"[:255]
         payment.status = "FAILED"
+        notification = db.scalar(select(PaymentNotification).where(PaymentNotification.payment_id == payment.id).with_for_update())
+        if notification is None:
+            notification = PaymentNotification(payment=payment, status="PENDING", attempts=0)
+            db.add(notification)
+        notification_to_notify = notification
     try:
         db.commit()
     except IntegrityError:

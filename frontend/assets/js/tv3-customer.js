@@ -13,6 +13,7 @@
       COMPLETED: "Completed",
       CANCELLED: "Cancelled",
       EXPIRED: "Expired",
+      RECONCILIATION_REQUIRED: "Payment reconciliation required",
       SUCCESS: "Paid",
       PENDING: "Processing",
       FAILED: "Failed"
@@ -726,7 +727,38 @@
     let paymentStartInFlight = false;
     let vnpayRetryInFlight = false;
     let bookingDisplayReady = false;
+    let checkoutHeartbeatTimer = null;
+    let checkoutTabId = api.idempotencyKey();
+    let checkoutPresencePath = null;
     payButton.disabled = true;
+
+    function startCheckoutHeartbeat(id) {
+      if (!id || !currentBooking || currentBooking.status !== "PENDING_PAYMENT" ||
+          !["ACTIVE", "CHECKOUT"].includes(currentBooking.hold_session_status)) return;
+      checkoutPresencePath = `/api/v1/bookings/${encodeURIComponent(id)}/checkout-tabs/${encodeURIComponent(checkoutTabId)}`;
+      const heartbeat = () => api.request("booking", checkoutPresencePath + "/heartbeat", { method: "POST" }).catch(() => {});
+      heartbeat();
+      if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
+      checkoutHeartbeatTimer = setInterval(heartbeat, 15000);
+    }
+
+    function leaveCheckoutTab() {
+      if (checkoutHeartbeatTimer) clearInterval(checkoutHeartbeatTimer);
+      checkoutHeartbeatTimer = null;
+      if (checkoutPresencePath) {
+        api.request("booking", checkoutPresencePath + "/leave", { method: "POST", keepalive: true }).catch(() => {});
+      }
+    }
+
+    window.addEventListener("pagehide", () => leaveCheckoutTab());
+    window.addEventListener("pageshow", (event) => {
+      if (!currentBooking) return;
+      if (event && event.persisted) {
+        loadBooking().catch((error) => api.showMessage(message, api.apiError(error), "warning"));
+      } else {
+        startCheckoutHeartbeat(bookingId);
+      }
+    });
 
     async function loadCheckoutCourtInfo(booking) {
       const venueId = Number(booking.venue_id);
@@ -774,7 +806,7 @@
       target.searchParams.set("venue_id", String(booking.venue_id));
       target.searchParams.set("court_id", String(booking.court_id));
       target.searchParams.set("date", String(firstHeldSlot.slot_date));
-      target.searchParams.set("edit_booking_id", String(booking.id));
+      // Leaving Checkout releases the old HOLD; return to an unreserved slot picker.
       location.assign(target.href);
     });
 
@@ -867,6 +899,7 @@
       const courtInfo = await loadCheckoutCourtInfo(booking);
       currentBooking = booking;
       bookingStatus = booking.status;
+      startCheckoutHeartbeat(bookingId);
       api.text(document.querySelector("#booking-code"), booking.booking_code);
       api.text(document.querySelector("#court-name"), courtInfo.court);
       const venueName = document.querySelector("#venue-name");
@@ -1020,6 +1053,10 @@
               retryCheckout.textContent = "Refresh booking status";
               retryCheckout.hidden = false;
             }
+          }
+          else if (booking.status === "RECONCILIATION_REQUIRED") {
+            api.text(successMessage, "Payment was received after the reservation expired or was released. Your court is not confirmed. Please contact the administrator for payment reconciliation and a refund if the court cannot be provided.");
+            api.text(document.querySelector("#success-qr-message"), "No entry code is available until the administrator resolves this payment.");
           }
           else {
             api.text(successMessage, `Booking status: ${customerStatusLabel(booking.status)}.`);

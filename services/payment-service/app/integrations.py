@@ -108,3 +108,22 @@ class BookingGateway:
             raise HTTPException(503, "Booking Service is unavailable") from exc
         except (ValueError, TypeError):
             raise HTTPException(502, "Booking Service returned invalid booking access") from None
+
+    def set_payment_handoff(self, booking_id: int, active: bool) -> None:
+        settings = get_settings()
+        if not settings.booking_service_url or not settings.internal_service_token:
+            raise HTTPException(503, "Booking Service integration is not configured")
+        try:
+            response = httpx.post(
+                f"{settings.booking_service_url.rstrip('/')}/internal/bookings/{booking_id}/payment-handoff",
+                params={"active": "true" if active else "false"},
+                headers={"X-Internal-Token": settings.internal_service_token},
+                timeout=5,
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                raise HTTPException(409, "Booking is no longer eligible for payment") from exc
+            raise HTTPException(503, "Booking Service is unavailable") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Booking Service is unavailable") from exc

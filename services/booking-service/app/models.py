@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -25,6 +25,8 @@ class Booking(Base):
     hold_session_id: Mapped[str | None] = mapped_column(String(36), unique=True)
     hold_owner_id: Mapped[int | None] = mapped_column(BigInteger)
     hold_session_status: Mapped[str | None] = mapped_column(String(20))
+    payment_handoff_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    payment_failed_at: Mapped[datetime | None] = mapped_column(DateTime)
     create_idempotency_key: Mapped[str | None] = mapped_column(String(52), unique=True)
     start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     end_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -66,6 +68,17 @@ class BookingSlot(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
 
     booking: Mapped[Booking] = relationship(back_populates="slots")
+
+
+class CheckoutTabPresence(Base):
+    __tablename__ = "checkout_tab_presence"
+    __table_args__ = (UniqueConstraint("booking_id", "tab_id", name="uq_checkout_tab_booking_tab"),)
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=False, index=True)
+    tab_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    left_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class BookingQRToken(Base):

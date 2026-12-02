@@ -30,55 +30,6 @@
   }
 
 
-  // A Customer may have only one active draft HOLD session. Always return them
-  // to that court instead of letting discovery start a second selection.
-  async function getActiveCustomerDraft() {
-    if (!window.AUTH || typeof window.AUTH.hasAccessToken !== "function" || !window.AUTH.hasAccessToken()) return null;
-    if (!window.TV3 || typeof window.TV3.request !== "function") {
-      throw new Error("We couldn't verify your current draft. Please open My Bookings and try again.");
-    }
-    var bookings = await window.TV3.request("booking", "/api/v1/bookings/me?offset=0&limit=50");
-    var now = Date.now();
-    return (Array.isArray(bookings) ? bookings : []).find(function (booking) {
-      var expiry = window.TV3.timestamp(booking.hold_expires_at);
-      return booking.status === "PENDING_PAYMENT" &&
-        booking.hold_session_status === "ACTIVE" &&
-        Number.isFinite(expiry) && expiry > now;
-    }) || null;
-  }
-
-  function draftCourtUrl(booking) {
-    var heldSlot = (booking.slots || []).find(function (slot) { return slot.status === "HELD"; });
-    var pathname = window.location.pathname;
-    var customerBase = pathname.indexOf("/customer/") >= 0
-      ? pathname.slice(0, pathname.lastIndexOf("/") + 1)
-      : pathname.slice(0, pathname.lastIndexOf("/") + 1) + "customer/";
-    var target = new URL(customerBase + "court-detail.html", window.location.origin);
-    target.searchParams.set("venue_id", String(booking.venue_id));
-    target.searchParams.set("court_id", String(booking.court_id));
-    if (heldSlot && heldSlot.slot_date) target.searchParams.set("date", String(heldSlot.slot_date));
-    target.searchParams.set("edit_booking_id", String(booking.id));
-    return target.pathname + target.search;
-  }
-
-  async function redirectToExistingDraft(messageElement) {
-    var draft;
-    try {
-      draft = await getActiveCustomerDraft();
-    } catch (error) {
-      var warning = error.message || "Could not verify your current draft. Open My Bookings and try again.";
-      if (messageElement) setMessage(messageElement, warning, "error");
-      else window.alert(warning);
-      return true;
-    }
-    if (!draft) return false;
-    var warning = "You already have a draft booking. Please continue with the court in your draft, change its time slots, or discard it before choosing another court.";
-    if (messageElement) setMessage(messageElement, warning, "warning");
-    window.alert(warning);
-    window.location.assign(draftCourtUrl(draft));
-    return true;
-  }
-
   function todayVn() {
     var parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit"
@@ -168,7 +119,7 @@
       var courtLink = event.target.closest('a[href*="court-detail.html"]');
       if (!courtLink || !window.AUTH || !window.AUTH.hasAccessToken()) return;
       event.preventDefault();
-      if (!await redirectToExistingDraft(null)) window.location.assign(courtLink.href);
+      window.location.assign(courtLink.href);
     });
     load();
   }
@@ -230,7 +181,7 @@
       var courtLink = event.target.closest('a[href*="court-detail.html"]');
       if (!courtLink || !window.AUTH || !window.AUTH.hasAccessToken()) return;
       event.preventDefault();
-      if (!await redirectToExistingDraft(message)) window.location.assign(courtLink.href);
+      window.location.assign(courtLink.href);
     });
     loadSports().then(search).catch(function (error) {
       setMessage(message, "Could not load search filters. " + error.message, "error");
@@ -488,9 +439,6 @@
     list.addEventListener("click", async function (event) {
       var button = event.target.closest("[data-view-slots]");
       if (!button) return;
-
-      // A direct URL or browser back navigation must not bypass the one-draft rule.
-      if (!editBookingId && await redirectToExistingDraft(slotMessage)) return;
 
       try {
         selectedCourt = JSON.parse(button.dataset.court);

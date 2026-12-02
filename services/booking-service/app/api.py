@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.config import get_settings
 from app.integrations import AuthGateway, CourtGateway, PaymentGateway, VenueOwnershipGateway
-from app.models import Booking, BookingQRToken, BookingSlot, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
+from app.models import Booking, BookingQRToken, BookingSlot, CheckoutTabPresence, CheckinLog, EmailLog, OwnerBookingIssue, OwnerBookingNotification
 from app.notifications import send_confirmation_email
 from app.schemas import BookingCancelResult, BookingCreate, BookingSlotReplace, BookingSlotSelection, BookingQRResult, BookingRead, CheckinAuditRead, CheckinRequest, CheckinResult, OwnerBookingIssueCreate, OwnerBookingIssueRead, OwnerOverdueBookingRead, OwnerRevenueRead, PaymentContext, PaymentResult, WalkInBookingCreate, WalkInPaymentContext, WalkInPaymentCreate
 from app.security import Principal, current_principal, require_internal
@@ -103,6 +103,53 @@ def _sync_session_snapshot(db: Session, booking: Booking, snapshot: dict) -> Non
         booking.total_amount = sum((slot["total_amount"] for slot in held), start=0)
     else:
         booking.total_amount = 0
+
+
+def _release_unattended_checkout(db: Session, booking: Booking, now: datetime, stale_seconds: int = 45) -> bool:
+    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id:
+        return False
+    # The absolute ten-minute expiry wins even while VNPay is processing or after a failed attempt.
+    if booking.hold_expires_at <= now:
+        _expire_if_needed(booking, db)
+        return False
+    if booking.payment_handoff_active or booking.payment_failed_at is not None:
+        return False
+    tabs = list(db.scalars(select(CheckoutTabPresence).where(CheckoutTabPresence.booking_id == booking.id)))
+    if not tabs:
+        return False
+    stale_before = now - timedelta(seconds=stale_seconds)
+    if any(tab.left_at is None and tab.last_seen_at > stale_before for tab in tabs):
+        return False
+    snapshot = court_gateway.release_session(
+        booking.hold_session_id, _hold_owner_id(booking),
+        f"booking:{booking.booking_code}:checkout-unattended-release",
+    )
+    snapshot = _require_current_session(booking.hold_session_id, _hold_owner_id(booking))
+    if snapshot["status"] not in {"RELEASED", "EXPIRED"} or snapshot["held_slot_ids"]:
+        raise HTTPException(503, "Court has not released the unattended Checkout HOLD session")
+    _sync_session_snapshot(db, booking, snapshot)
+    booking.status = "EXPIRED"
+    booking.payment_handoff_active = False
+    db.commit()
+    return True
+
+
+def process_abandoned_checkouts(db: Session, now: datetime | None = None) -> int:
+    observed_at = now or utcnow()
+    candidates = list(db.scalars(select(Booking).where(
+        Booking.status == "PENDING_PAYMENT",
+        Booking.hold_session_status.in_(("ACTIVE", "CHECKOUT")),
+    ).order_by(Booking.id.asc())))
+    released = 0
+    for candidate in candidates:
+        try:
+            booking = db.scalar(select(Booking).where(Booking.id == candidate.id).with_for_update())
+            if booking and _release_unattended_checkout(db, booking, observed_at):
+                released += 1
+        except Exception:
+            db.rollback()
+            logger.exception("Unattended Checkout release failed (booking_id=%s)", candidate.id)
+    return released
 
 
 def _idempotency_key(value: str | None, operation: str) -> str:
@@ -830,6 +877,65 @@ def claim_booking_checkout(
     return booking
 
 
+
+@router.post("/api/v1/bookings/{booking_id}/checkout-tabs/{tab_id}/heartbeat", tags=["checkout"])
+def checkout_tab_heartbeat(booking_id: int, tab_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    if not tab_id or len(tab_id) > 80 or not all(ch.isalnum() or ch in "-_" for ch in tab_id):
+        raise HTTPException(422, "Invalid Checkout tab identifier")
+    booking = _customer_booking(db, booking_id, principal)
+    if booking.status != "PENDING_PAYMENT" or booking.hold_expires_at <= utcnow():
+        _expire_if_needed(booking, db)
+        raise HTTPException(409, "Checkout is no longer active")
+    if booking.hold_session_status not in {"ACTIVE", "CHECKOUT"}:
+        raise HTTPException(409, "Checkout HOLD session is no longer active")
+    now = utcnow()
+    tab = db.scalar(select(CheckoutTabPresence).where(
+        CheckoutTabPresence.booking_id == booking.id,
+        CheckoutTabPresence.tab_id == tab_id,
+    ).with_for_update())
+    if tab is None:
+        tab = CheckoutTabPresence(booking_id=booking.id, tab_id=tab_id, last_seen_at=now)
+        db.add(tab)
+    else:
+        tab.last_seen_at = now
+        tab.left_at = None
+    db.commit()
+    return {"booking_id": booking.id, "tab_id": tab_id, "last_seen_at": now}
+
+
+@router.post("/api/v1/bookings/{booking_id}/checkout-tabs/{tab_id}/leave", tags=["checkout"])
+def checkout_tab_leave(booking_id: int, tab_id: str, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+    booking = _customer_booking(db, booking_id, principal)
+    tab = db.scalar(select(CheckoutTabPresence).where(
+        CheckoutTabPresence.booking_id == booking.id,
+        CheckoutTabPresence.tab_id == tab_id,
+    ).with_for_update())
+    if tab is None:
+        return {"booking_id": booking.id, "released": False}
+    now = utcnow()
+    tab.left_at = now
+    tab.last_seen_at = now
+    db.flush()
+    released = _release_unattended_checkout(db, booking, now)
+    if not released:
+        db.commit()
+    return {"booking_id": booking.id, "released": released}
+
+
+@router.post("/internal/bookings/{booking_id}/payment-handoff", dependencies=[Depends(require_internal)], tags=["internal"])
+def set_payment_handoff(booking_id: int, active: bool = Query(...), db: Session = Depends(get_db)):
+    booking = db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update())
+    if not booking:
+        raise HTTPException(404, "Booking not found")
+    if active:
+        if booking.status != "PENDING_PAYMENT" or booking.hold_expires_at <= utcnow():
+            raise HTTPException(409, "Booking is no longer eligible for VNPay handoff")
+        booking.payment_handoff_active = True
+    else:
+        booking.payment_handoff_active = False
+    db.commit()
+    return {"booking_id": booking.id, "payment_handoff_active": booking.payment_handoff_active}
+
 @router.get("/api/v1/bookings/me", response_model=list[BookingRead], tags=["bookings"])
 def my_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db), offset: int = 0, limit: int = Query(50, le=100)):
     if principal.role != "CUSTOMER":
@@ -839,9 +945,22 @@ def my_bookings(principal: Principal = Depends(current_principal), db: Session =
         Booking.paid_at.is_(None),
         Booking.status.in_(("CANCELLED", "EXPIRED")),
     )
+    visible_booking = or_(
+        Booking.status != "PENDING_PAYMENT",
+        Booking.payment_failed_at.is_not(None),
+        Booking.paid_at.is_not(None),
+    )
+    unpaid_terminal = and_(
+        Booking.status.in_(("CANCELLED", "EXPIRED")),
+        Booking.paid_at.is_(None),
+    )
     bookings = list(db.scalars(
-        select(Booking).where(Booking.customer_id == principal.user_id, ~abandoned_release)
-        .order_by(Booking.created_at.desc()).offset(offset).limit(limit)
+        select(Booking).where(
+            Booking.customer_id == principal.user_id,
+            ~abandoned_release,
+            visible_booking,
+            ~unpaid_terminal,
+        ).order_by(Booking.created_at.desc()).offset(offset).limit(limit)
     ))
     for booking in bookings:
         _expire_if_needed(booking, db)
@@ -1218,7 +1337,7 @@ def check_in_booking(payload: CheckinRequest, principal: Principal = Depends(cur
 def owner_bookings(principal: Principal = Depends(current_principal), db: Session = Depends(get_db),
                    offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
                    q: str | None = Query(None, max_length=100),
-                   status: str | None = Query(None, pattern="^(PENDING_PAYMENT|CONFIRMATION_PENDING|CONFIRMED|CHECKED_IN|COMPLETED|CANCELLED|EXPIRED)$"),
+                   status: str | None = Query(None, pattern="^(PENDING_PAYMENT|CONFIRMATION_PENDING|CONFIRMED|CHECKED_IN|COMPLETED|CANCELLED|EXPIRED|RECONCILIATION_REQUIRED)$"),
                    date_from: date | None = None, date_to: date | None = None):
     if principal.role != "OWNER":
         raise HTTPException(403, "Owners only")
@@ -1448,15 +1567,25 @@ def payment_result(booking_id: int, result: PaymentResult, db: Session = Depends
     if not booking:
         raise HTTPException(404, "Booking not found")
     if result.status == "SUCCESS":
+        booking.payment_handoff_active = False
         if booking.status in {"CONFIRMED", "CHECKED_IN"}:
             email_status = _send_confirmation_email_once(booking.id, db)
             return {"status": booking.status, "email_status": email_status}
+        if booking.status == "PENDING_PAYMENT" and booking.hold_expires_at <= utcnow():
+            _expire_if_needed(booking, db)
+        if (
+            booking.status in {"EXPIRED", "CANCELLED"}
+            or booking.hold_expires_at <= utcnow()
+            or booking.hold_session_status in {"RELEASED", "EXPIRED"}
+        ):
+            booking.status = "RECONCILIATION_REQUIRED"
+            booking.paid_at = result.paid_at or utcnow()
+            booking.payment_handoff_active = False
+            db.commit()
+            return {"status": booking.status, "message": "Payment received after the reservation was released; manual reconciliation is required"}
         if booking.status == "CONFIRMATION_PENDING" and booking.paid_at:
-            if booking.hold_expires_at <= utcnow():
-                raise HTTPException(409, "Expired HOLD session cannot be confirmed after payment")
-        elif booking.status != "PENDING_PAYMENT" or booking.hold_expires_at <= utcnow():
-            if booking.status == "PENDING_PAYMENT":
-                _expire_if_needed(booking, db)
+            pass
+        elif booking.status != "PENDING_PAYMENT":
             raise HTTPException(409, "Booking cannot accept payment")
         else:
             booking.status = "CONFIRMATION_PENDING"
@@ -1483,8 +1612,11 @@ def payment_result(booking_id: int, result: PaymentResult, db: Session = Depends
         db.commit()
         email_status = _send_confirmation_email_once(booking.id, db)
         return {"status": booking.status, "email_status": email_status}
+    booking.payment_handoff_active = False
     if booking.status == "PENDING_PAYMENT" and booking.hold_expires_at > utcnow():
-        return {"status": booking.status}
+        booking.payment_failed_at = result.paid_at or utcnow()
+        db.commit()
+        return {"status": booking.status, "payment_failed": True}
     if booking.status == "PENDING_PAYMENT":
         _expire_if_needed(booking, db)
     return {"status": booking.status}

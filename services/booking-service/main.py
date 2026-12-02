@@ -6,12 +6,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import process_overdue_notifications, router
+from app.api import process_abandoned_checkouts, process_overdue_notifications, router
 from app.database import SessionLocal
 from app.metrics import setup_metrics
 
 logger = logging.getLogger(__name__)
 OVERDUE_POLL_SECONDS = 60
+CHECKOUT_POLL_SECONDS = 10
 
 
 def overdue_notification_worker(stop_event: threading.Event) -> None:
@@ -19,9 +20,10 @@ def overdue_notification_worker(stop_event: threading.Event) -> None:
         try:
             with SessionLocal() as db:
                 process_overdue_notifications(db)
+                process_abandoned_checkouts(db)
         except Exception:
             logger.exception("Owner overdue-notification scan failed")
-        stop_event.wait(OVERDUE_POLL_SECONDS)
+        stop_event.wait(CHECKOUT_POLL_SECONDS)
 
 
 @asynccontextmanager
@@ -30,7 +32,7 @@ async def lifespan(_app: FastAPI):
     worker = threading.Thread(
         target=overdue_notification_worker,
         args=(stop_event,),
-        name="booking-overdue-notifications",
+        name="booking-background-worker",
         daemon=True,
     )
     worker.start()
