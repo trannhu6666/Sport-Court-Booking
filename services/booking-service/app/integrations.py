@@ -230,45 +230,10 @@ class CourtGateway:
         )
         return self._validate_session(result, customer_id, slot_ids)
 
-    def add_session_slots(self, session_id: str, customer_id: int, slot_ids: list[int], idempotency_key: str) -> dict:
-        result = self._session_request(
-            "POST", f"/{session_id}/slots", idempotency_key,
-            json={"customer_id": customer_id, "slot_ids": slot_ids},
-        )
-        return self._validate_session(result, customer_id)
-
-    def replace_session_selection(self, session_id: str, customer_id: int, slot_ids: list[int], idempotency_key: str) -> dict:
-        result = self._session_request(
-            "PUT", f"/{session_id}/slots/selection", idempotency_key,
-            json={"customer_id": customer_id, "slot_ids": slot_ids},
-        )
-        return self._validate_session(result, customer_id)
-
     def get_session(self, session_id: str, customer_id: int) -> dict:
         result = self._session_request(
             "GET", f"/{session_id}",
             params={"customer_id": customer_id},
-        )
-        return self._validate_session(result, customer_id)
-
-    def release_session_slot(self, session_id: str, slot_id: int, customer_id: int, idempotency_key: str) -> dict:
-        result = self._session_request(
-            "POST", f"/{session_id}/slots/{slot_id}/release", idempotency_key,
-            json={"customer_id": customer_id},
-        )
-        return self._validate_session(result, customer_id)
-
-    def replace_session_slot(
-        self,
-        session_id: str,
-        old_slot_id: int,
-        new_slot_id: int,
-        customer_id: int,
-        idempotency_key: str,
-    ) -> dict:
-        result = self._session_request(
-            "POST", f"/{session_id}/slots/{old_slot_id}/replace", idempotency_key,
-            json={"customer_id": customer_id, "new_slot_id": new_slot_id},
         )
         return self._validate_session(result, customer_id)
 

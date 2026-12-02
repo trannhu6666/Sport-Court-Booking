@@ -208,9 +208,6 @@
     var continueButton = document.querySelector("[data-continue-booking]");
     var selectedCourt = null;
     var selectedSlots = new Map();
-    var originalHeldIds = new Set();
-    var editBookingId = params.get("edit_booking_id");
-    var editBooking = null;
 
     var reviewPanel = document.querySelector("[data-review-panel]");
     var reviewMessage = document.querySelector("[data-review-message]");
@@ -377,7 +374,7 @@
         ? money(estimate) : "Unavailable";
       if (continueButton) {
         continueButton.disabled = slots.length === 0 || availabilityLoading || selectionInFlight;
-        continueButton.textContent = editBookingId ? "Update selection and continue" : "Continue to checkout";
+        continueButton.textContent = "Continue to checkout";
       }
       slotResults.querySelectorAll("[data-slot-select]").forEach(function (input) {
         var selected = selectedSlots.has(String(input.value));
@@ -409,8 +406,6 @@
         var selectable = function (slot) {
           return slot.status === "AVAILABLE" && (targetDate > currentDate || (targetDate === currentDate && String(slot.start_time) > currentTime));
         };
-        var availableIds = new Set(slots.filter(function (slot) { return selectable(slot) || originalHeldIds.has(String(slot.id)); }).map(function (slot) { return String(slot.id); }));
-        Array.from(selectedSlots.keys()).forEach(function (id) { if (!availableIds.has(id)) selectedSlots.delete(id); });
         if (!slots.length) {
           availabilityLoading = false;
           setMessage(slotMessage, "No time slots are listed for this date.", "empty");
@@ -419,12 +414,12 @@
         }
         slotResults.innerHTML = slots.map(function (slot) {
           var checked = selectedSlots.has(String(slot.id));
-          var available = selectable(slot) || originalHeldIds.has(String(slot.id));
+          var available = selectable(slot);
           return '<div class="col-sm-6 col-lg-4">' + (available ? '<button type="button" class="cb-card cb-slot-card h-100 p-3 w-100 text-start ' + (checked ? 'is-selected' : 'is-available') + '" value="' + escape(slot.id) + '" data-slot-select aria-pressed="' + (checked ? 'true' : 'false') + '" aria-label="' + escape(checked ? 'Deselect' : 'Select') + ' time ' + escape(String(slot.start_time).slice(0, 5)) + ' to ' + escape(String(slot.end_time).slice(0, 5)) + '"><span class="d-flex justify-content-between gap-2"><strong>' + escape(String(slot.start_time).slice(0, 5)) + ' – ' + escape(String(slot.end_time).slice(0, 5)) + '</strong><span class="badge ' + (checked ? 'text-bg-primary' : 'text-bg-success') + '">' + escape(checked ? 'SELECTED' : 'AVAILABLE') + '</span></span><span class="small d-block mt-3" data-slot-state>' + (checked ? 'Selected' : 'Select this time') + '</span></button>' : '<button type="button" class="cb-card cb-slot-card is-unavailable h-100 p-3 w-100 text-start" disabled aria-label="Unavailable time ' + escape(String(slot.start_time).slice(0, 5)) + ' to ' + escape(String(slot.end_time).slice(0, 5)) + '"><strong>' + escape(String(slot.start_time).slice(0, 5)) + ' – ' + escape(String(slot.end_time).slice(0, 5)) + '</strong></button>') + '</div>';
         }).join("");
         availabilityLoading = false;
         renderSelection();
-        setMessage(slotMessage, editBookingId ? "Current held times are marked SELECTED. You can deselect them or choose other times; the original HOLD deadline will not be extended." : "");
+        setMessage(slotMessage, "");
       }).catch(function (error) {
         if (requestNumber !== slotRequestNumber) return;
         availabilityLoading = false;
@@ -448,32 +443,8 @@
       }
 
       selectedSlots.clear();
-      originalHeldIds.clear();
-      editBooking = null;
-      if (editBookingId) {
-        try {
-          if (!window.TV3 || typeof window.TV3.request !== "function") throw new Error("Booking API is unavailable.");
-          editBooking = await window.TV3.request("booking", "/api/v1/bookings/" + encodeURIComponent(editBookingId));
-          if (Number(editBooking.court_id) !== Number(selectedCourt.id) ||
-              editBooking.status !== "PENDING_PAYMENT" || editBooking.hold_session_status !== "ACTIVE") {
-            throw new Error("This booking can no longer be edited. Return to My Bookings and refresh its status.");
-          }
-          var heldRows = (editBooking.slots || []).filter(function (slot) { return slot.status === "HELD"; });
-          if (!heldRows.length || heldRows.length > 5) throw new Error("The active slot selection could not be restored.");
-          heldRows.forEach(function (slot) {
-            originalHeldIds.add(String(slot.slot_id));
-            selectedSlots.set(String(slot.slot_id), {
-              id: Number(slot.slot_id),
-              start_time: String(slot.start_time).slice(11, 16) || String(slot.start_time).slice(0, 5),
-              end_time: String(slot.end_time).slice(11, 16) || String(slot.end_time).slice(0, 5)
-            });
-          });
-          dateInput.value = heldRows[0].slot_date;
-          dateInput.disabled = true;
-        } catch (error) {
-          setMessage(slotMessage, error.message || "Could not restore the current booking selection.", "error");
-          slotPicker.hidden = false;
-          renderSelection();
+      dateInput.disabled = false;
+      renderSelection();
           return;
         }
       } else {
@@ -499,7 +470,7 @@
     dateInput.value = todayVn();
     dateInput.min = todayVn();
     if (params.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(params.get("date")) && params.get("date") >= todayVn()) dateInput.value = params.get("date");
-    dateInput.addEventListener("change", function () { if (editBookingId) return; selectedSlots.clear(); renderSelection(); loadSlots(); });
+    dateInput.addEventListener("change", function () { selectedSlots.clear(); renderSelection(); loadSlots(); });
     slotResults.addEventListener("click", function (event) {
       var input = event.target.closest("[data-slot-select]");
       if (!input || !selectedCourt) return;
@@ -545,7 +516,6 @@
       if (!hasCustomerSession) {
         var signIn = new URL("sign-in.html", window.location.href);
         var next = new URL(window.location.href);
-        next.searchParams.delete("edit_booking_id");
         signIn.searchParams.set("next", next.pathname + next.search);
         location.assign(signIn.href);
         return;
@@ -557,42 +527,6 @@
         return;
       }
       var slotIds = Array.from(selectedSlots.keys()).map(Number);
-      if (editBookingId && editBooking) {
-        var editIdentity = editBookingId + "." + slotIds.slice().sort(function (a, b) { return a - b; }).join("-");
-        var editKey = null;
-        try {
-          editKey = sessionStorage.getItem("tv3.booking.replace-selection." + editIdentity);
-          if (!editKey) {
-            editKey = api.idempotencyKey();
-            sessionStorage.setItem("tv3.booking.replace-selection." + editIdentity, editKey);
-          }
-        } catch (_) { editKey = api.idempotencyKey(); }
-        selectionInFlight = true;
-        renderSelection();
-        setMessage(slotMessage, "Updating your existing booking selection...");
-        try {
-          var updated = await api.request("booking", "/api/v1/bookings/" + encodeURIComponent(editBookingId) + "/slots/selection", {
-            method: "PUT",
-            headers: { "Idempotency-Key": editKey },
-            body: JSON.stringify({ slot_ids: slotIds })
-          });
-          var returnedIds = Array.isArray(updated && updated.slots)
-            ? updated.slots.filter(function (slot) { return slot.status === "HELD"; }).map(function (slot) { return Number(slot.slot_id); })
-            : [];
-          if (!updated || Number(updated.id) !== Number(editBookingId) || updated.status !== "PENDING_PAYMENT" ||
-              updated.hold_session_status !== "ACTIVE" || returnedIds.length !== slotIds.length ||
-              slotIds.some(function (id) { return returnedIds.indexOf(id) < 0; })) {
-            throw new Error("The updated selection could not be verified. Reopen My Bookings before retrying.");
-          }
-          try { sessionStorage.removeItem("tv3.booking.replace-selection." + editIdentity); } catch (_) { /* Best effort. */ }
-          location.assign("booking-payment.html?booking_id=" + encodeURIComponent(editBookingId));
-        } catch (error) {
-          api.showMessage(slotMessage, api.apiError(error), error.status === 503 ? "warning" : "danger");
-          selectionInFlight = false;
-          renderSelection();
-        }
-        return;
-      }
       var nowDate = todayVn();
       var nowClock = nowVnClock();
       var selectedPast = Array.from(selectedSlots.values()).some(function (slot) {

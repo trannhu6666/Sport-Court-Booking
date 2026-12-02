@@ -11,36 +11,43 @@ from app.database import SessionLocal
 from app.metrics import setup_metrics
 
 logger = logging.getLogger(__name__)
-OVERDUE_POLL_SECONDS = 60
 CHECKOUT_POLL_SECONDS = 10
+OVERDUE_POLL_SECONDS = 60
 
 
-def overdue_notification_worker(stop_event: threading.Event) -> None:
+def _run_periodic_job(stop_event: threading.Event, interval: int, job, job_name: str) -> None:
     while not stop_event.is_set():
         try:
             with SessionLocal() as db:
-                process_overdue_notifications(db)
-                process_abandoned_checkouts(db)
+                job(db)
         except Exception:
-            logger.exception("Owner overdue-notification scan failed")
-        stop_event.wait(CHECKOUT_POLL_SECONDS)
+            logger.exception("%s failed", job_name)
+        stop_event.wait(interval)
+
+
+def checkout_cleanup_worker(stop_event: threading.Event) -> None:
+    _run_periodic_job(stop_event, CHECKOUT_POLL_SECONDS, process_abandoned_checkouts, "Checkout cleanup")
+
+
+def overdue_notification_worker(stop_event: threading.Event) -> None:
+    _run_periodic_job(stop_event, OVERDUE_POLL_SECONDS, process_overdue_notifications, "Owner overdue-notification scan")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     stop_event = threading.Event()
-    worker = threading.Thread(
-        target=overdue_notification_worker,
-        args=(stop_event,),
-        name="booking-background-worker",
-        daemon=True,
-    )
-    worker.start()
+    workers = [
+        threading.Thread(target=checkout_cleanup_worker, args=(stop_event,), name="checkout-cleanup-worker", daemon=True),
+        threading.Thread(target=overdue_notification_worker, args=(stop_event,), name="overdue-notification-worker", daemon=True),
+    ]
+    for worker in workers:
+        worker.start()
     try:
         yield
     finally:
         stop_event.set()
-        worker.join(timeout=5)
+        for worker in workers:
+            worker.join(timeout=5)
 
 
 app = FastAPI(title="Booking Service", version="0.1.0", lifespan=lifespan)

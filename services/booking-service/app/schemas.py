@@ -22,22 +22,6 @@ class BookingCreate(BaseModel):
         return self.slot_ids if self.slot_ids is not None else [int(self.slot_id)]
 
 
-class BookingSlotSelection(BaseModel):
-    slot_ids: list[int] = Field(min_length=1, max_length=5)
-
-    @model_validator(mode="after")
-    def validate_selection(self):
-        if any(type(slot_id) is not int or slot_id < 1 for slot_id in self.slot_ids):
-            raise ValueError("Slot IDs must be positive integers")
-        if len(self.slot_ids) != len(set(self.slot_ids)):
-            raise ValueError("Duplicate slot IDs are not allowed")
-        return self
-
-
-class BookingSlotReplace(BaseModel):
-    new_slot_id: int = Field(gt=0)
-
-
 class WalkInBookingCreate(BaseModel):
     slot_ids: list[int] = Field(min_length=1, max_length=20)
     guest_name: str = Field(min_length=1, max_length=120)
