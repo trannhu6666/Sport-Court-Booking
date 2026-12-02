@@ -747,7 +747,7 @@
     }
 
     checkoutCancelButton?.addEventListener("click", async () => {
-      if (!currentBooking || !isPrePaymentCheckout(currentBooking) || paymentId || !bookingId) return;
+      if (!currentBooking || currentBooking.status !== "PENDING_PAYMENT" || currentBooking.hold_session_status !== "ACTIVE" || paymentId || !bookingId) return;
       if (!window.confirm("Cancel this checkout? All held time slots will be released immediately.")) return;
       const discardKey = operationKey("discard", bookingId, null);
       api.withBusy(checkoutCancelButton, true, "Releasing slots…");
