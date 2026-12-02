@@ -578,36 +578,6 @@ def _customer_booking(db: Session, booking_id: int, principal: Principal) -> Boo
     return booking
 
 
-@router.post("/api/v1/bookings/{booking_id}/release", response_model=BookingRead, tags=["bookings"])
-def release_booking_selection(
-    booking_id: int,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=100),
-    principal: Principal = Depends(current_principal),
-    db: Session = Depends(get_db),
-):
-    booking = _customer_booking(db, booking_id, principal)
-    if (booking.hold_session_id and booking.hold_session_status == "RELEASED"
-            and booking.status in {"CANCELLED", "EXPIRED"} and booking.paid_at is None):
-        return booking
-    if booking.hold_expires_at <= utcnow():
-        _expire_if_needed(booking, db)
-        raise HTTPException(409, "HOLD session has expired")
-    if booking.status != "PENDING_PAYMENT" or not booking.hold_session_id or booking.hold_session_status != "ACTIVE":
-        raise HTTPException(409, "Only an active selection before checkout can be released")
-    snapshot = court_gateway.release_session(
-        booking.hold_session_id, principal.user_id,
-        _idempotency_key(idempotency_key, booking.booking_code),
-    )
-    snapshot = _require_current_session(booking.hold_session_id, principal.user_id)
-    if snapshot["status"] != "RELEASED" or snapshot["held_slot_ids"]:
-        raise HTTPException(503, "Court has not released the complete HOLD session")
-    _sync_session_snapshot(db, booking, snapshot)
-    booking.status = "EXPIRED"
-    db.commit()
-    db.refresh(booking)
-    return booking
-
-
 @router.post("/api/v1/bookings/{booking_id}/claim-checkout", response_model=BookingRead, tags=["bookings"])
 def claim_booking_checkout(
     booking_id: int,

@@ -630,7 +630,6 @@
     const bookingPanel = document.querySelector("#booking-summary");
     const checkoutSlotList = document.querySelector("#checkout-slot-list");
     const checkoutBackButton = document.querySelector("#checkout-back");
-    const checkoutCancelButton = document.querySelector("#checkout-cancel");
     const paymentOptionsPanel = document.querySelector("#payment-options-panel");
     const method = document.querySelector("#payment-method");
     const countdown = document.querySelector("#hold-countdown");
@@ -742,31 +741,6 @@
       } catch (_) { return api.idempotencyKey(); }
     }
 
-    function clearOperationKey(action, identity) {
-      try { sessionStorage.removeItem(`tv3.booking.${action}.${identity}`); } catch (_) { /* Best effort. */ }
-    }
-
-    checkoutCancelButton?.addEventListener("click", async () => {
-      if (!currentBooking || currentBooking.status !== "PENDING_PAYMENT" || currentBooking.hold_session_status !== "ACTIVE" || paymentId || !bookingId) return;
-      if (!window.confirm("Cancel this checkout? All held time slots will be released immediately.")) return;
-      const discardKey = operationKey("discard", bookingId, null);
-      api.withBusy(checkoutCancelButton, true, "Releasing slots…");
-      try {
-        const released = await api.request("booking", `/api/v1/bookings/${encodeURIComponent(bookingId)}/release`, {
-          method: "POST",
-          headers: { "Idempotency-Key": discardKey }
-        });
-        if (!released || released.hold_session_status !== "RELEASED" ||
-            !["CANCELLED", "EXPIRED"].includes(released.status)) {
-          throw new Error("The booking service did not confirm that all held slots were released.");
-        }
-        clearOperationKey("discard", bookingId);
-        location.assign("my-bookings.html");
-      } catch (error) {
-        api.showMessage(message, api.apiError(error), error.status === 503 ? "warning" : "danger");
-      } finally { api.withBusy(checkoutCancelButton, false); }
-    });
-
     function renderBookingSlots(booking) {
       if (!checkoutSlotList) return;
       const rows = (Array.isArray(booking.slots) && booking.slots.length ? booking.slots : [{
@@ -845,7 +819,6 @@
         booking.hold_session_status === "ACTIVE" && !paymentId &&
         Boolean(firstHeldSlot && firstHeldSlot.slot_date && booking.venue_id && booking.court_id);
       if (checkoutBackButton) checkoutBackButton.hidden = !canReturnToSelectedSlots;
-      if (checkoutCancelButton) checkoutCancelButton.hidden = !canReturnToSelectedSlots;
       if (paymentOptionsPanel) paymentOptionsPanel.hidden = booking.status !== "PENDING_PAYMENT" && !paymentId;
       if (checkoutLoading) checkoutLoading.hidden = true;
       payButton.hidden = booking.status !== "PENDING_PAYMENT" || Boolean(paymentId);
@@ -904,7 +877,6 @@
         : await api.request("payment", `/api/v1/payments/by-booking/${encodeURIComponent(bookingId)}`);
       paymentId = String(payment.id);
       if (checkoutBackButton) checkoutBackButton.hidden = true;
-      if (checkoutCancelButton) checkoutCancelButton.hidden = true;
       if (!bookingId) {
         bookingId = String(payment.booking_id);
         await loadBooking();
@@ -1083,7 +1055,6 @@
           currentBooking = claimed;
           bookingStatus = claimed.status;
           if (checkoutBackButton) checkoutBackButton.hidden = true;
-          if (checkoutCancelButton) checkoutCancelButton.hidden = true;
           renderStatus(document.querySelector("#booking-state"), claimed.status);
           renderBookingSlots(claimed);
           initiationKey = initiationKey || api.idempotencyKey();
