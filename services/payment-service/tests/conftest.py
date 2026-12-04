@@ -13,9 +13,13 @@ from main import app
 class FakeBooking:
     def __init__(self):
         self.context = {"booking_id": 91, "customer_id": 7, "total_amount": Decimal("25.00"), "status": "PENDING_PAYMENT"}
+        self.payment_handoffs = {}
 
     def payment_context(self, booking_id):
         return {**self.context, "booking_id": booking_id}
+
+    def set_payment_handoff(self, booking_id, active):
+        self.payment_handoffs[booking_id] = active
 
     def walk_in_payment_context(self, booking_id, owner_id):
         return {"booking_id": booking_id, "owner_id": owner_id, "total_amount": Decimal("50.00"),

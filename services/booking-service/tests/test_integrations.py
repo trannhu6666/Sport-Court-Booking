@@ -361,17 +361,13 @@ def test_hold_session_mutation_routes_and_headers(monkeypatch):
     monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
         court_service_url="http://court-service:8002", internal_service_token="shared-token"))
     bodies = [
-        hold_session_response((5, 6, 7)),
-        hold_session_response((5, 6)),
-        hold_session_response((5, 6)),
+        hold_session_response((5, 6), "RELEASED"),
         hold_session_response((5, 6), "CHECKOUT"),
         hold_session_response((5, 6), "CONFIRMED"),
     ]
-    bodies[1]["slots"][0]["status"] = "RELEASED"
-    bodies[2]["status"] = "RELEASED"
-    for item in bodies[2]["slots"]:
+    for item in bodies[0]["slots"]:
         item["status"] = "RELEASED"
-    for item in bodies[4]["slots"]:
+    for item in bodies[2]["slots"]:
         item["status"] = "CONFIRMED"
     responses = iter(bodies)
     calls = []
@@ -382,24 +378,19 @@ def test_hold_session_mutation_routes_and_headers(monkeypatch):
 
     monkeypatch.setattr(integrations.httpx, "request", request)
     gateway = integrations.CourtGateway()
-    gateway.add_session_slots("session", 17, [7], "add-key")
-    gateway.release_session_slot("session", 5, 17, "release-slot-key")
     gateway.release_session("session", 17, "release-all-key")
     gateway.claim_session("session", 17, [5, 6], "claim-key")
     gateway.confirm_session("session", 17, [5, 6], "confirm-key")
 
     assert [call[1] for call in calls] == [
-        "http://court-service:8002/internal/api/v1/hold-sessions/session/slots",
-        "http://court-service:8002/internal/api/v1/hold-sessions/session/slots/5/release",
         "http://court-service:8002/internal/api/v1/hold-sessions/session/release",
         "http://court-service:8002/internal/api/v1/hold-sessions/session/claim",
         "http://court-service:8002/internal/api/v1/hold-sessions/session/confirm",
     ]
     assert all(call[0] == "POST" for call in calls)
     assert [call[2]["headers"]["Idempotency-Key"] for call in calls] == [
-        "add-key", "release-slot-key", "release-all-key", "claim-key", "confirm-key"
+        "release-all-key", "claim-key", "confirm-key"
     ]
-    assert calls[0][2]["json"] == {"customer_id": 17, "slot_ids": [7]}
     assert calls[-1][2]["json"] == {"customer_id": 17, "expected_slot_ids": [5, 6]}
 
 

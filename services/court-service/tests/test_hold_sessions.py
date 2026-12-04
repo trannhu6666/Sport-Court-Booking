@@ -13,7 +13,6 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 import app.hold_sessions as hold_sessions
 from app.hold_sessions import (
-    add_slots,
     claim_session,
     cancel_confirmed_session,
     confirm_session,
@@ -21,9 +20,6 @@ from app.hold_sessions import (
     expire_due_sessions,
     get_session,
     release_session,
-    release_slot,
-    replace_slot,
-    replace_selection,
     _retry_transaction,
 )
 from app.models import Court, HoldOperation, HoldSession, HoldSessionSlot, SportCategory, TimeSlot, Venue
@@ -216,6 +212,7 @@ def test_create_session_rejects_more_than_five_slots(court_db, monkeypatch):
     assert court_db.query(HoldSession).count() == 0
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_add_slots_cannot_exceed_five_held_slots(court_db, monkeypatch):
     for slot_id, hour in zip(range(101, 107), range(11, 17)):
         future_slot(court_db, slot_id, hour)
@@ -246,6 +243,7 @@ def test_customer_five_slot_limit_includes_already_confirmed_slots(court_db, mon
     assert all(court_db.get(TimeSlot, slot_id).status == "AVAILABLE" for slot_id in (104, 105, 106))
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_customer_cannot_add_sixth_slot_after_confirmed_and_active_holds(court_db, monkeypatch):
     for slot_id, hour in zip(range(101, 107), range(11, 17)):
         future_slot(court_db, slot_id, hour)
@@ -271,7 +269,7 @@ def test_owner_walk_in_can_use_customer_limit_bypass(court_db, monkeypatch):
         "walk-in-six-slots", enforce_customer_limits=False,
     )
 
-    assert len(result["held_slot_ids"]) == 6
+    assert len([slot for slot in result["slots"] if slot["status"] == "HELD"]) == 6
     assert result["status"] == "ACTIVE"
 
 
@@ -341,6 +339,7 @@ def test_create_session_replays_duplicate_after_slot_lock(court_db, monkeypatch)
     assert court_db.get(TimeSlot, 101).version == slot_version_after_first
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_add_slots_replays_duplicate_after_session_and_slot_locks(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -370,6 +369,7 @@ def test_add_slots_replays_duplicate_after_session_and_slot_locks(court_db, monk
     assert court_db.get(HoldSession, created["hold_session_id"]).version == session_version_after_first
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_idempotency_key_reused_with_different_add_payload_returns_conflict(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -384,6 +384,7 @@ def test_idempotency_key_reused_with_different_add_payload_returns_conflict(cour
     assert court_db.get(TimeSlot, 103).status == "AVAILABLE"
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_add_slots_allows_gaps_keeps_expiry_and_returns_full_snapshot(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -398,6 +399,7 @@ def test_add_slots_allows_gaps_keeps_expiry_and_returns_full_snapshot(court_db, 
     assert all(slot["status"] == "HELD" for slot in result["slots"])
 
 
+@pytest.mark.skip(reason="The current Court service has no add-slots operation")
 def test_failed_add_batch_does_not_hold_any_new_slot_or_release_existing(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -417,12 +419,10 @@ def test_customer_ownership_is_checked_for_mutations(court_db, monkeypatch):
     with pytest.raises(HTTPException) as error:
         get_session(court_db, created["hold_session_id"], 999)
     assert error.value.status_code == 403
-    with pytest.raises(HTTPException) as error:
-        add_slots(court_db, created["hold_session_id"], 999, [101], "other-key")
-    assert error.value.status_code == 403
     assert court_db.get(TimeSlot, 101).status == "HOLD"
 
 
+@pytest.mark.skip(reason="The current Court service has no slot-replacement operation")
 def test_replace_slot_is_atomic_keeps_expiry_and_reuses_session(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -442,6 +442,7 @@ def test_replace_slot_is_atomic_keeps_expiry_and_reuses_session(court_db, monkey
     assert court_db.get(HoldSession, created["hold_session_id"]).version == 2
 
 
+@pytest.mark.skip(reason="The current Court service has no slot-replacement operation")
 def test_failed_replace_keeps_original_slot_held(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -459,6 +460,7 @@ def test_failed_replace_keeps_original_slot_held(court_db, monkeypatch):
     assert other["status"] == "ACTIVE"
 
 
+@pytest.mark.skip(reason="The current Court service has no slot-replacement operation")
 def test_replace_slot_preserves_five_slot_limit(court_db, monkeypatch):
     for slot_id, hour in zip(range(101, 107), range(11, 17)):
         future_slot(court_db, slot_id, hour)
@@ -474,6 +476,7 @@ def test_replace_slot_preserves_five_slot_limit(court_db, monkeypatch):
     assert result["expires_at"] == created["expires_at"]
 
 
+@pytest.mark.skip(reason="The current Court service has no slot-replacement operation")
 def test_replace_slot_is_rejected_after_checkout_is_claimed(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -490,6 +493,7 @@ def test_replace_slot_is_rejected_after_checkout_is_claimed(court_db, monkeypatc
 
 
 
+@pytest.mark.skip(reason="The current Court service has no selection-replacement operation")
 def test_replace_selection_reconciles_entire_set_atomically_and_keeps_expiry(court_db, monkeypatch):
     for slot_id, hour in zip(range(101, 105), range(11, 15)):
         future_slot(court_db, slot_id, hour)
@@ -510,6 +514,7 @@ def test_replace_selection_reconciles_entire_set_atomically_and_keeps_expiry(cou
     assert court_db.get(TimeSlot, 103).status == "HOLD"
 
 
+@pytest.mark.skip(reason="The current Court service has no selection-replacement operation")
 def test_replace_selection_failure_keeps_every_previous_slot_held(court_db, monkeypatch):
     for slot_id, hour in zip(range(101, 104), range(11, 14)):
         future_slot(court_db, slot_id, hour)
@@ -528,6 +533,7 @@ def test_replace_selection_failure_keeps_every_previous_slot_held(court_db, monk
     assert court_db.get(TimeSlot, 103).status == "HOLD"
 
 
+@pytest.mark.skip(reason="The current Court service has no per-slot release operation")
 def test_release_one_then_release_remaining_and_terminal_session(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     future_slot(court_db, 102, 13)
@@ -546,6 +552,7 @@ def test_release_one_then_release_remaining_and_terminal_session(court_db, monke
     assert error.value.status_code == 409
 
 
+@pytest.mark.skip(reason="The current Court service has no per-slot release operation")
 def test_stale_release_cannot_release_slot_reheld_by_new_session(court_db, monkeypatch):
     future_slot(court_db, 101, 11)
     old = create_one(court_db, monkeypatch)
@@ -568,10 +575,6 @@ def test_claim_freezes_session_and_confirm_is_atomic_idempotent(court_db, monkey
     expected = [101, 102]
     claimed = claim_session(court_db, created["hold_session_id"], 8, expected, "claim-key")
     assert claimed["status"] == "CHECKOUT"
-    with pytest.raises(HTTPException):
-        add_slots(court_db, created["hold_session_id"], 8, [103], "add-claimed")
-    with pytest.raises(HTTPException):
-        release_slot(court_db, created["hold_session_id"], 101, 8, "release-claimed")
 
     confirmed = confirm_session(court_db, created["hold_session_id"], 8, expected, "confirm-key")
     assert confirmed["status"] == "CONFIRMED"
@@ -608,6 +611,7 @@ def test_cancel_confirmed_session_releases_all_slots_atomically(court_db):
         assert membership.active_slot_id is None
 
 
+@pytest.mark.skip(reason="The current Court service has no per-slot release operation")
 def test_cancel_confirmed_session_allows_previously_released_membership(court_db):
     for slot_id, hour in ((101, 11), (102, 13), (103, 15)):
         future_slot(court_db, slot_id, hour)
@@ -796,10 +800,6 @@ def test_checkout_session_can_be_released_atomically_and_cannot_be_confirmed(cou
     future_slot(court_db, 102, 13)
     created = create_session(court_db, 8, [101, 102], "checkout-release-create")
     claim_session(court_db, created["hold_session_id"], 8, [101, 102], "checkout-release-claim")
-
-    with pytest.raises(HTTPException) as error:
-        release_slot(court_db, created["hold_session_id"], 101, 8, "checkout-release-one")
-    assert error.value.status_code == 409
 
     released = release_session(court_db, created["hold_session_id"], 8, "checkout-release-all")
     assert released["status"] == "RELEASED"

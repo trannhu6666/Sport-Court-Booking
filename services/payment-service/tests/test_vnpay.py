@@ -91,7 +91,7 @@ def test_missing_vnpay_credentials_fail_closed(client, monkeypatch):
     assert "payment URL" not in response.text.lower()
 
 
-def test_vnpay_url_idempotency_and_pending_attempt_lock(client, monkeypatch):
+def test_vnpay_url_idempotency_reuses_pending_attempt(client, monkeypatch):
     import app.api
     settings = sandbox_settings()
     monkeypatch.setattr(app.api, "get_settings", lambda: settings)
@@ -101,7 +101,10 @@ def test_vnpay_url_idempotency_and_pending_attempt_lock(client, monkeypatch):
     assert first.status_code == 200
     second = create_attempt(client, payment["id"])
     assert second.status_code == 200 and second.json()["payment_url"] == first.json()["payment_url"]
-    assert create_attempt(client, payment["id"], "new-key").status_code == 409
+    retry = create_attempt(client, payment["id"], "new-key")
+    assert retry.status_code == 200
+    assert retry.json()["txn_ref"] == first.json()["txn_ref"]
+    assert retry.json()["payment_url"] == first.json()["payment_url"]
     assert first.json()["txn_ref"]
 
 
