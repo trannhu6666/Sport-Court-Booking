@@ -187,7 +187,7 @@ test("401 clears session and offers a safe sign-in route; 403 remains permission
   assert.equal(clears, 1);
 });
 
-test("protected Customer booking pages load Auth before the API client and Customer script", () => {
+test("protected Customer booking pages load Auth before Navigation, API and Customer scripts", () => {
   for (const page of ["my-bookings.html", "booking-detail.html", "booking-payment.html", "booking-qr.html", "checkin-success.html"]) {
     const html = fs.readFileSync(path.join(root, "frontend/customer", page), "utf8");
     const scripts = [...html.matchAll(/<script src="\.\.\/assets\/js\/([^\"]+)"/g)].map((match) => match[1]);
@@ -195,7 +195,7 @@ test("protected Customer booking pages load Auth before the API client and Custo
     const auth = scripts.indexOf("tv1-auth.js");
     const api = scripts.indexOf("tv3-api.js");
     const customer = scripts.indexOf("tv3-customer.js");
-    assert.ok(navigation >= 0 && navigation < auth && auth < api && api < customer, `${page}: ${scripts.join(" -> ")}`);
+    assert.ok(auth >= 0 && auth < navigation && navigation < api && api < customer, `${page}: ${scripts.join(" -> ")}`);
   }
 });
 
@@ -204,23 +204,25 @@ test("Checkout processes MOCK payment in one customer confirmation action", () =
   const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
   assert.doesNotMatch(checkout, /mock-result|Mock test outcome/);
   assert.doesNotMatch(customer, /mock-result/);
-  assert.doesNotMatch(checkout, /simulate-payment|hold-countdown|Complete your payment within/);
+  assert.doesNotMatch(checkout, /simulate-payment|Complete your payment within/);
+  assert.match(checkout, /id="hold-countdown"/);
   assert.match(customer, /body: JSON\.stringify\(\{ result: "SUCCESS" \}\)/);
   assert.match(customer, /payButton\.addEventListener\("click"[\s\S]*?\/simulate/);
   assert.match(customer, /operationKey\("mock-payment", paymentId/);
 });
 
-test("Checkout accepts the Booking API status returned after releasing an active HOLD", () => {
+test("Checkout sends the page-exit release request for an active HOLD", () => {
   const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
   const bookingApi = fs.readFileSync(path.join(root, "services/booking-service/app/api.py"), "utf8");
   assert.match(bookingApi, /booking\.status = "EXPIRED"[\s\S]{0,80}db\.commit\(\)/);
-  assert.match(customer, /result\.status !== "EXPIRED" \|\| result\.hold_session_status !== "RELEASED"/);
+  assert.match(customer, /function leaveCheckout\(\)[\s\S]*?\/checkout\/leave/);
+  assert.match(customer, /keepalive: true/);
 });
 
 test("Customer booking history renders each slot on its own localized date line", () => {
   const customer = fs.readFileSync(path.join(root, "frontend/assets/js/tv3-customer.js"), "utf8");
   assert.match(customer, /dateParts\[2\].*dateParts\[1\].*dateParts\[0\]/);
-  assert.match(customer, /slots\.map\(\(slot\) => `<div>/);
+  assert.match(customer, /const when = slots[\s\S]*?\.map\(\(slot\) => `<div>/);
   assert.doesNotMatch(customer, /slots\.map\(slotDateTime\).*join\("<br>"\)/);
 });
 
