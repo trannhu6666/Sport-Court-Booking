@@ -59,11 +59,11 @@ test("Management login keeps a standard password field without a visibility togg
   assert.doesNotMatch(css, /management-password-field/);
 });
 
-test("Management controls retain visible button boundaries including icon-only and mode buttons", () => {
+test("Management controls and registry tabs retain their intended boundaries", () => {
   assert.match(css, /\.btn \{[^}]*border: 1px solid #d5dfd7/);
   assert.match(css, /\.btn-close \{[^}]*border: 1px solid #d5dfd7/);
   assert.match(css, /\.login-mode-switch button \{[^}]*border: 1px solid #d5dfd7/);
-  assert.match(css, /\.registry-tab \{[^}]*border: 1px solid #d5dfd7/);
+  assert.match(css, /\.registry-tab \{[^}]*border: 0; border-bottom: 2px solid transparent/);
   assert.match(css, /\.calendar-day \{[^}]*border: 1px solid #e5ebe6/);
   assert.match(css, /\.mobile-backdrop\.open \{[^}]*border: 1px solid/);
   const previewCss = fs.readFileSync("frontend/management/assets/css/preview.css", "utf8");
