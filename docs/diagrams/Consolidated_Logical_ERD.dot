@@ -1,0 +1,40 @@
+digraph ConsolidatedLogicalERD {
+  graph [rankdir=TB, newrank=true, compound=true, label="Consolidated Logical Business ERD\nSolid lines are physical foreign keys; dashed lines are logical cross-service references", labelloc=t, fontsize=18, fontname="Arial", nodesep=0.5, ranksep=0.9];
+  node [shape=box, style="rounded,filled", fontname="Arial", fontsize=10, margin="0.12,0.08"];
+  edge [fontname="Arial", fontsize=9, color="#414b45"];
+  subgraph cluster_auth { label="Auth database"; color="#397a57"; user [fillcolor="#e8f3eb", label="users\nPK id • email UNIQUE • role • is_active"] ; }
+  subgraph cluster_court { label="Court database"; color="#397a57";
+    venue [fillcolor="#e8f3eb", label="venues\nPK id • owner_id (logical Auth ID) • status"];
+    sport [fillcolor="#e8f3eb", label="sports_categories\nPK id • name UNIQUE • status"];
+    court [fillcolor="#e8f3eb", label="courts\nPK id • FK venue_id • FK sport_category_id • price"];
+    slot [fillcolor="#e8f3eb", label="time_slots\nPK id • FK court_id • local date/time • status"];
+    hold [fillcolor="#e8f3eb", label="hold_sessions\nPK id • customer_id logical Auth ID • status • expires_at"];
+    hold_slot [fillcolor="#e8f3eb", label="hold_session_slots\nPK session_id + slot_id • state • price snapshot"];
+    venue -> court [label="physical FK 1:N"];
+    sport -> court [label="physical FK 1:N"];
+    court -> slot [label="physical FK 1:N"];
+    hold -> hold_slot [label="physical FK 1:N"];
+    slot -> hold_slot [label="physical FK"];
+  }
+  subgraph cluster_booking { label="Booking database"; color="#397a57";
+    booking [fillcolor="#e8f3eb", label="bookings\nPK id • customer/venue/court/slot IDs logical\nhold_session_id logical • status • total_amount"];
+    booking_slot [fillcolor="#e8f3eb", label="booking_slots\nPK id • FK booking_id • slot_id logical Court ID\nprice/amount snapshot • status"];
+    qr [fillcolor="#e8f3eb", label="booking_qr_tokens\nPK id • FK booking_id UNIQUE • token_hash"];
+    booking -> booking_slot [label="physical FK 1:N"];
+    booking -> qr [label="physical FK 1:0..1"];
+  }
+  subgraph cluster_payment { label="Payment database"; color="#397a57";
+    payment [fillcolor="#e8f3eb", label="payments\nPK id • booking_id logical Booking ID\namount • status • paid_at"];
+    attempt [fillcolor="#e8f3eb", label="payment_attempts\nPK id • FK payment_id • result • gateway refs"];
+    notice [fillcolor="#e8f3eb", label="payment_notifications\nPK id • FK payment_id UNIQUE • status"];
+    payment -> attempt [label="physical FK 1:N"];
+    payment -> notice [label="physical FK 1:0..1"];
+  }
+  user -> venue [style=dashed, color="#aa6b00", label="owner_id"];
+  user -> booking [style=dashed, color="#aa6b00", label="customer_id"];
+  venue -> booking [style=dashed, color="#aa6b00", label="venue_id reference"];
+  court -> booking [style=dashed, color="#aa6b00", label="court_id reference"];
+  slot -> booking_slot [style=dashed, color="#aa6b00", label="slot_id reference"];
+  hold -> booking [style=dashed, color="#aa6b00", label="hold_session_id"];
+  booking -> payment [style=dashed, color="#aa6b00", label="booking_id reference"];
+}
