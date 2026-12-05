@@ -30,7 +30,7 @@ Sport Court Booking is a local development system for finding sports venues, res
 - **Owner:** manage owned venues, courts, schedules and media; soft-deactivate/reactivate eligible unheld time slots; review bookings and revenue; create walk-in bookings; scan booking QRs; report issues and complete eligible checked-in bookings.
 - **Admin:** manage users and the shared sports/venue/court catalogue, and review system bookings, payments, check-ins, and reports supported by the APIs.
 
-The API remains authoritative for identity, ownership, availability, prices, payment state, and booking transitions. Implementation and limitations are described in the [system report](docs/Sport_Court_Booking_System_Report.md).
+The API remains authoritative for identity, ownership, availability, prices, payment state, and booking transitions.
 
 ## Architecture
 
@@ -224,7 +224,7 @@ docker compose logs --tail 100 demo-seed
 
 ```text
 database/                  Per-service schema, migrations, and demo seed
-docs/                      Comprehensive system report and diagrams
+docs/                      System diagrams
 frontend/                  Shared Customer and Management application
 gateway/                   Nginx public routing
 services/auth-service/     Authentication, users, JWT, and roles
@@ -276,9 +276,8 @@ docker compose config --quiet
 git diff --check
 ```
 
-Service tests primarily use isolated fixtures/mocks. They do not establish live provider or browser E2E success; see the system report for evidence and limitations.
+Service tests primarily use isolated fixtures/mocks. They do not establish live provider or browser E2E success.
 
 ## Documentation
 
-- [Comprehensive system report](docs/Sport_Court_Booking_System_Report.md)
-- [System diagrams](docs/diagrams/)
+- [SOA Project Report (PDF)](SOA_Project_2026.pdf)
