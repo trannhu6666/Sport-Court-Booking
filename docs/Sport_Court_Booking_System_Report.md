@@ -3,7 +3,7 @@
 **Course:** Service-Oriented Architecture
 **Repository:** `trannhu6666/Sport-Court-Booking`
 **Branch reviewed:** `integration`
-**Report date:** 30 November 2026
+**Report updated:** 5 December 2026
 **Template:** [`SOA_Project_2026.pdf`](../SOA_Project_2026.pdf)
 
 > This report follows the six-chapter structure in the supplied course template. It reflects the current source, schemas, tests, Compose configuration, and explicitly dated local-runtime evidence. A page or route existing in source is not treated as proof of a live end-to-end workflow. External-provider and browser-test limits are stated separately.
@@ -335,13 +335,15 @@ The backend uses Python, FastAPI, SQLAlchemy, and MySQL 8.0. The frontend uses s
 | Customer UI | Court discovery handoff, booking/checkout/payment, history/detail, QR and check-in result |
 | Management UI | Role-dependent Owner/Admin navigation for catalogue, schedules, bookings, check-in, and revenue |
 
+The current Customer Court discovery implementation is in `frontend/assets/js/tv2-court-discovery.js`. It loads active sports and venues, requests a venue's courts, reads date-specific court availability and paginated reviews, and allows selection of up to five future `AVAILABLE` slots for one court/date. On checkout, the authenticated browser sends `POST /api/v1/bookings` with `{"slot_ids":[...]}` and an `Idempotency-Key`; Booking coordinates the Court HOLD session and returns the booking/held-slot state. The UI opens checkout only after validating the `PENDING_PAYMENT` booking, active HOLD session, and returned held slots. This is the current integration path; it is not the older single-`slot_id` session-storage handoff.
+
 The Management UI exposes confirmable status actions: Admin can deactivate/reactivate Sports, Venues, and Courts; Owner can change status only for owned Venues/Courts and eligible Time Slots. Owner slot deactivation is a soft status change from `AVAILABLE` to `INACTIVE`, and reactivation is allowed only for future, non-overlapping slots without an active HOLD. Held, confirmed, booked, and other unsupported states are rejected; no slot row is deleted or existing booking history rewritten. Court has no separate recurring-schedule entity: the action changes only the selected generated slot and leaves other existing slots unchanged; later slot generation is a separate operation. Status changes increment the slot version, and the API returns the updated record. The endpoint is `PATCH /api/v1/owner/slots/{slot_id}/status` with `{"status":"INACTIVE"}` or `{"status":"AVAILABLE"}`; it requires an Owner JWT and checks venue ownership. Customer discovery and HOLD creation accept only `AVAILABLE` slots. The API-backed Admin Check-in screen has a filter and audit table but no summary cards, so no extra KPI cards or synthetic statistics were introduced. UI Preview is explicitly sample-only and does not call mutation APIs.
 
 ### 4.3 Setup and configuration
 
 `setup.bat` and `setup.sh` share a compact menu for opening Management/Customer entry points, Mailpit, demo account display, provider settings, Demo Check-in Mode, stopping while retaining volumes, and exiting without stopping services. First-run behavior copies `.env.example` only when `.env` is absent, generates local secrets, starts Compose, waits for migrations/seeding and health checks, then presents the menu. Configuration helpers update their relevant keys without replacing unrelated `.env` lines; secret prompts are hidden. Real Gmail requires an App Password. VNPay IPN registration must also be configured in the Sandbox merchant portal; setting an environment variable alone does not register it.
 
-### 4.5 Management display and interaction refinements
+### 4.4 Management display and interaction refinements
 
 Management timestamps that represent instants are formatted in `Asia/Ho_Chi_Minh`; for example, `2026-11-30T00:00:00Z` displays as `30/11/2026, 07:00`. Explicit positive and negative offsets are converted to Vietnam time. Naive schedule date/time values are treated as HCMC wall-clock values and are not shifted a second time (for example, `08:30` remains `08:30`); date-only values remain dates. Invalid timestamp fields show an unavailable label rather than raw ISO data. Owner/Admin booking lists prefer the Booking's stored court-name snapshot and use the already-loaded Court catalogue only as a fallback; absent historical details are labeled unavailable rather than replaced with internal IDs. The Admin UI also resolves Owner names from the Auth directory, routes overdue bookings through the Booking Gateway location, provides debounced real-time booking search, improves table/action spacing, and exposes a non-submitting password visibility toggle. These changes received automated Node regression tests; this is not browser visual E2E evidence.
 
@@ -361,19 +363,9 @@ Management timestamps that represent instants are formatted in `Asia/Ho_Chi_Minh
 
 **Local seed identities:** 1 Admin, 2 Owners, 3 Customers; all use the development-only password `password123`. Never reuse these accounts in production.
 
-### 4.4 UI figures and limits
+### 4.5 UI preview and evidence
 
-The retained screenshots below are historical static UI-preview captures dated 1 November 2026. Owner/Admin schedule images are explicitly preview/sample-data views; Customer images do not prove live API, payment, camera, or authenticated browser E2E behavior.
-
-| Preview screen | Desktop | Mobile |
-| --- | --- | --- |
-| Admin schedule | [Desktop PNG](diagrams/ui-preview/admin-ui-preview-schedule-desktop.png) | [Mobile PNG](diagrams/ui-preview/admin-ui-preview-schedule-mobile.png) |
-| Owner schedule | [Desktop PNG](diagrams/ui-preview/owner-ui-preview-schedule-desktop.png) | [Mobile PNG](diagrams/ui-preview/owner-ui-preview-schedule-mobile.png) |
-| Customer booking detail | [Desktop PNG](diagrams/ui-preview/customer-booking-detail-desktop.png) | [Mobile PNG](diagrams/ui-preview/customer-booking-detail-mobile.png) |
-| Customer payment | [Desktop PNG](diagrams/ui-preview/customer-payment-desktop.png) | [Mobile PNG](diagrams/ui-preview/customer-payment-mobile.png) |
-| Customer history | [Desktop PNG](diagrams/ui-preview/customer-history-desktop.png) | [Mobile PNG](diagrams/ui-preview/customer-history-mobile.png) |
-| Customer QR | [Desktop PNG](diagrams/ui-preview/customer-qr-desktop.png) | [Mobile PNG](diagrams/ui-preview/customer-qr-mobile.png) |
-| Check-in result | [Desktop PNG](diagrams/ui-preview/customer-checkin-success-desktop.png) | [Mobile PNG](diagrams/ui-preview/customer-checkin-success-mobile.png) |
+The repository includes a dedicated static Management UI preview at `frontend/management/preview.html`; its run instructions and safety boundaries are documented in [Management UI Preview](../frontend/management/PREVIEW.md). The preview uses sample data, disables mutation and camera actions, and is not evidence of production authentication, authorization, API integration, or browser E2E behavior. No committed screenshot set is referenced here; this avoids linking to preview images that are not present in the current repository tree.
 
 ## Chapter 5 — Testing and Results
 
@@ -383,7 +375,7 @@ Automated API/unit tests use isolated SQLite fixtures and mocks where configured
 
 ### 5.2 Automated results from this task
 
-The following checks were run during this report/UI update. Python service suites were invoked from the repository root with each service directory added to `PYTHONPATH` where needed; Auth's declared test dependencies were installed in the user Python environment. Browser E2E and live API requests were not run in this environment.
+The following is the recorded validation snapshot from the 30 November 2026 implementation/UI update. This documentation synchronization on 5 December 2026 did not rerun these suites; therefore, the figures below must not be interpreted as fresh validation of every commit currently on `integration`. Python service suites in that snapshot were invoked from the repository root with each service directory added to `PYTHONPATH` where needed. Browser E2E and live API requests were not run in that validation environment.
 
 | Test | Result | Scope and limits |
 | --- | --- | --- |
