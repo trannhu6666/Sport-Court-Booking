@@ -1,0 +1,18 @@
+digraph BookingERD {
+  graph [rankdir=LR, label="Booking Service Database — Physical ERD", labelloc=t, fontsize=18, fontname="Arial"];
+  node [shape=record, style=filled, fillcolor="#eef6f0", fontname="Arial", fontsize=10];
+  edge [fontname="Arial", fontsize=9];
+  bookings [label="{bookings|PK id|booking_code UNIQUE|customer_id nullable (Auth logical ID)|guest fields|venue_id/court_id/slot_id logical IDs|hold_session_id UNIQUE nullable|hold_owner_id|status|amount|timestamps}"];
+  booking_slots [label="{booking_slots|PK id|FK booking_id|slot_id logical Court ID|venue_id/court_id logical IDs|slot_date|start/end|price/amount|status|UNIQUE booking_id + slot_id}"];
+  booking_qr_tokens [label="{booking_qr_tokens|PK id|FK booking_id UNIQUE|token_hash UNIQUE|created_at|used_at}"];
+  checkin_logs [label="{checkin_logs|PK id|FK booking_id nullable|owner_id logical Auth ID|result|reason|checked_at}"];
+  email_logs [label="{email_logs|PK id|FK booking_id|recipient_email|email_type|status|error_message|sent_at|created_at}"];
+  owner_booking_notifications [label="{owner_booking_notifications|PK id|FK booking_id|owner_id logical Auth ID|notification_type|created_at|UNIQUE booking_id + notification_type}"];
+  owner_booking_issues [label="{owner_booking_issues|PK id|FK booking_id|owner_id logical Auth ID|issue_type|description|created_at}"];
+  bookings -> booking_slots [label="1:N"];
+  bookings -> booking_qr_tokens [label="1:0..1"];
+  bookings -> checkin_logs [label="1:N"];
+  bookings -> email_logs [label="1:N"];
+  bookings -> owner_booking_notifications [label="1:N"];
+  bookings -> owner_booking_issues [label="1:N"];
+}

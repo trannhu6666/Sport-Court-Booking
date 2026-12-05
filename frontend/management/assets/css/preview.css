@@ -1,0 +1,29 @@
+.ui-preview-banner {
+  position: fixed;
+  z-index: 1100;
+  top: auto;
+  right: 18px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid #d9e8df;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .96);
+  box-shadow: 0 4px 16px rgba(25, 54, 39, .1);
+  color: #315342;
+  font: 500 12px/1.2 system-ui, sans-serif;
+}
+.ui-preview-label { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.ui-preview-label > span { width: 7px; height: 7px; border-radius: 50%; background: #48a66c; }
+.ui-preview-switch { display: inline-flex; padding: 2px; border-radius: 999px; background: #eef4f0; }
+.ui-preview-switch button { border: 1px solid #cbd8cf; border-radius: 999px; background: transparent; color: #50665a; padding: 5px 10px; font: inherit; cursor: pointer; }
+.ui-preview-switch button[aria-pressed="true"] { background: #23804b; color: #fff; }
+.ui-preview-switch button:focus-visible { outline: 2px solid #1a6b3b; outline-offset: 2px; }
+@media (max-width: 575.98px) {
+  .ui-preview-banner { position: relative; inset: auto; width: fit-content; max-width: calc(100% - 20px); margin: 8px 10px 10px auto; justify-content: space-between; }
+  .ui-preview-label { font-size: 11px; }
+  .ui-preview-switch button { padding-inline: 9px; }
+  .page-content { padding-bottom: 24px; }
+}

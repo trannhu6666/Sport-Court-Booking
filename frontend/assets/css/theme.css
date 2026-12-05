@@ -1,0 +1,48 @@
+:root {
+  --cb-primary: #2e7d32;
+  --cb-primary-hover: #256628;
+  --cb-sidebar: #18251f;
+  --cb-sidebar-hover: #26362e;
+  --cb-canvas: #f4f7f4;
+  --cb-surface: #fff;
+  --cb-ink: #1d2b25;
+  --cb-muted: #748078;
+  --cb-border: #e5ebe6;
+  --cb-success-bg: #e5f3e6;
+  --cb-success-ink: #17613a;
+  --cb-warning-bg: #fff7e3;
+  --cb-warning-ink: #795d19;
+  --cb-danger-bg: #fff0ef;
+  --cb-danger-ink: #a23832;
+  --cb-radius-sm: 8px;
+  --cb-radius-md: 10px;
+  --cb-radius-lg: 12px;
+  --cb-shadow-card: 0 4px 16px rgba(29, 43, 37, .045);
+  --cb-space-1: .25rem;
+  --cb-space-2: .5rem;
+  --cb-space-3: .75rem;
+  --cb-space-4: 1rem;
+  --cb-space-5: 1.5rem;
+  --cb-space-6: 2rem;
+}
+
+.cb-app {
+  min-width: 320px;
+  min-height: 100vh;
+  overflow-x: hidden;
+  background: var(--cb-canvas);
+  color: var(--cb-ink);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: .94rem;
+}
+
+.cb-app a { color: var(--cb-primary); }
+.cb-app :focus-visible { outline: 3px solid rgba(46, 125, 50, .3); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-app *, .cb-app *::before, .cb-app *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+  }
+}
