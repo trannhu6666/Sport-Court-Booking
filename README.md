@@ -238,13 +238,31 @@ setup.bat, setup.sh        Windows and Bash setup menus
 
 ## Testing
 
-Backend tests (install each service's `requirements.txt` first):
+Backend tests (install each service's `requirements.txt` first). Run each suite from its service directory so that its local `pytest.ini` and `app` package are selected:
 
 ```sh
-python -m pytest services/auth-service/tests -q
-python -m pytest services/court-service/tests -q
-python -m pytest services/booking-service/tests -q
-python -m pytest services/payment-service/tests -q
+(
+  cd services/auth-service
+  python -m pytest tests -q
+)
+(
+  cd services/court-service
+  python -m pytest tests -q
+)
+(
+  cd services/booking-service
+  python -m pytest tests -q
+)
+(
+  cd services/payment-service
+  python -m pytest tests -q
+)
+```
+
+Install dependencies separately in each service environment, for example:
+
+```sh
+python -m pip install -r services/court-service/requirements.txt
 ```
 
 Frontend and setup checks:
