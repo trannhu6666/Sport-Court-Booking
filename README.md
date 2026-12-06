@@ -280,4 +280,4 @@ Service tests primarily use isolated fixtures/mocks. They do not establish live 
 
 ## Documentation
 
-- [SOA Project Report (PDF)](https://github.com/trannhu6666/Sport-Court-Booking/blob/integration/SOA_Project_2026.pdf)
+- [SOA Project Report (PDF)](SOA Project - 2026.pdf)
