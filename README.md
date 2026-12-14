@@ -56,7 +56,7 @@ Components are Auth/User, Court, Booking, Payment, Nginx Gateway, Prometheus, Gr
 ## Quick start
 
 ```sh
-git clone <repository-url>
+git clone https://github.com/trannhu6666/Sport-Court-Booking.git
 cd Sport-Court-Booking
 ```
 
